@@ -4,6 +4,8 @@ export type {
   ArtistInfo,
   ArtistPageData,
   ArtistRef,
+  CacheInfo,
+  CacheKindStat,
   ChartSummary,
   HomeData,
   LyricPayload,

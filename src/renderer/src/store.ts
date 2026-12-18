@@ -15,7 +15,9 @@ export type PageName =
   | 'recent'
   | 'local'
   | 'queue'
+  | 'settings'
   | 'bilibili'
+  | 'douyin'
   | 'youtube'
 
 export interface Route {
@@ -158,7 +160,9 @@ function sanitizeSong(value: any): Song | null {
     duration: Number(value.duration) || 0,
     picUrl: value.picUrl || value.album?.picUrl,
     source: value.source || 'netease',
-    fee: value.fee
+    fee: value.fee,
+    trial: Boolean(value.trial),
+    trialSeconds: value.trialSeconds ? Number(value.trialSeconds) : undefined
   }
 }
 

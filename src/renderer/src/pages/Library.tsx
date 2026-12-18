@@ -2,13 +2,20 @@ import { Clock3, Download, FolderOpen, Heart, History, Play, Search, Trash2 } fr
 import { useState } from 'react'
 import { EmptyState } from '../components/Cards'
 import { ConfirmDialog } from '../components/Dialogs'
-import SongTable from '../components/SongTable'
+import SongTable, { LoadMoreBar, useProgressiveList } from '../components/SongTable'
 import { playSongs } from '../player'
 import { useAppStore } from '../store'
 
 export function LikesPage() {
   const likes = useAppStore((state) => state.likes)
   const navigate = useAppStore((state) => state.navigate)
+  const {
+    visible: visibleLikes,
+    loaded: loadedLikes,
+    total: likesTotal,
+    hasMore: likesHasMore,
+    loadMore: loadMoreLikes
+  } = useProgressiveList(likes, 80, 'likes')
 
   return (
     <div className="page">
@@ -27,7 +34,16 @@ export function LikesPage() {
         </button>
       </div>
       {likes.length ? (
-        <SongTable songs={likes} showAlbum emptyText="还没有喜欢的歌曲" />
+        <>
+          <SongTable songs={visibleLikes} context={likes} showAlbum emptyText="还没有喜欢的歌曲" />
+          <LoadMoreBar
+            loaded={loadedLikes}
+            total={likesTotal}
+            hasMore={likesHasMore}
+            onLoadMore={loadMoreLikes}
+            unit="首"
+          />
+        </>
       ) : (
         <EmptyState
           title="还没有喜欢的歌曲"
@@ -48,6 +64,13 @@ export function RecentPage() {
   const history = useAppStore((state) => state.history)
   const navigate = useAppStore((state) => state.navigate)
   const [clearOpen, setClearOpen] = useState(false)
+  const {
+    visible: visibleHistory,
+    loaded: loadedHistory,
+    total: historyTotal,
+    hasMore: historyHasMore,
+    loadMore: loadMoreHistory
+  } = useProgressiveList(history, 80, 'history')
 
   return (
     <div className="page">
@@ -74,7 +97,16 @@ export function RecentPage() {
         </div>
       </div>
       {history.length ? (
-        <SongTable songs={history} showAlbum emptyText="还没有播放记录" />
+        <>
+          <SongTable songs={visibleHistory} context={history} showAlbum emptyText="还没有播放记录" />
+          <LoadMoreBar
+            loaded={loadedHistory}
+            total={historyTotal}
+            hasMore={historyHasMore}
+            onLoadMore={loadMoreHistory}
+            unit="首"
+          />
+        </>
       ) : (
         <EmptyState
           title="还没有播放记录"

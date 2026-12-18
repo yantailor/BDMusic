@@ -1,6 +1,6 @@
 import { Music2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { cn, fallbackGradient } from '../utils'
+import { cn, coverCacheUrl, fallbackGradient } from '../utils'
 
 interface CoverProps {
   src?: string
@@ -12,12 +12,16 @@ interface CoverProps {
 
 export default function Cover({ src, alt, seed, className, iconSize = 22 }: CoverProps) {
   const [failed, setFailed] = useState(false)
+  const [remoteOnly, setRemoteOnly] = useState(false)
 
   useEffect(() => {
     setFailed(false)
+    setRemoteOnly(false)
   }, [src])
 
-  const showImage = Boolean(src) && !failed
+  // 优先走主进程的磁盘缓存（bdmusic://），缓存不可用时回退到远程地址
+  const displaySrc = remoteOnly ? src : coverCacheUrl(src)
+  const showImage = Boolean(displaySrc) && !failed
 
   return (
     <div
@@ -26,12 +30,15 @@ export default function Cover({ src, alt, seed, className, iconSize = 22 }: Cove
     >
       {showImage ? (
         <img
-          src={src}
+          src={displaySrc}
           alt={alt}
           loading="lazy"
           referrerPolicy="no-referrer"
           draggable={false}
-          onError={() => setFailed(true)}
+          onError={() => {
+            if (!remoteOnly && src) setRemoteOnly(true)
+            else setFailed(true)
+          }}
         />
       ) : (
         <Music2 size={iconSize} className="cover-glyph" strokeWidth={1.5} />

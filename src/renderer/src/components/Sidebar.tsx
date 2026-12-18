@@ -13,6 +13,7 @@ import {
   Sparkles,
   Disc3,
   PlayCircle,
+  Settings as SettingsIcon,
   Youtube
 } from 'lucide-react'
 import { useState } from 'react'
@@ -51,7 +52,9 @@ export default function Sidebar() {
     { key: 'radio', label: '广播', icon: RadioIcon, page: 'radio' as const },
     { key: 'likes', label: '资料库', icon: Heart, page: 'likes' as const },
     { key: 'video', label: '视频', icon: PlayCircle, page: 'bilibili' as const },
-    { key: 'youtube', label: 'YouTube', icon: Youtube, page: 'youtube' as const }
+    { key: 'douyin', label: '抖音', icon: Music2, page: 'douyin' as const },
+    { key: 'youtube', label: 'YouTube', icon: Youtube, page: 'youtube' as const },
+    { key: 'settings', label: '设置', icon: SettingsIcon, page: 'settings' as const }
   ]
 
   if (theme === 'skeuo') {
@@ -152,6 +155,13 @@ export default function Sidebar() {
             <span>B 站</span>
           </button>
           <button
+            className={cn('nav-item', isActive('douyin') && 'is-active')}
+            onClick={() => navigate({ page: 'douyin' })}
+          >
+            <Music2 size={18} color="#FE2C55" />
+            <span>抖音</span>
+          </button>
+          <button
             className={cn('nav-item', isActive('youtube') && 'is-active')}
             onClick={() => navigate({ page: 'youtube' })}
           >
@@ -225,6 +235,14 @@ export default function Sidebar() {
           <strong>本地用户</strong>
           <small>多源音源 · 自动缓存</small>
         </div>
+        <button
+          className={cn('icon-btn', route.page === 'settings' && 'is-on')}
+          onClick={() => navigate({ page: 'settings' })}
+          aria-label="设置"
+          title="设置"
+        >
+          <SettingsIcon size={16} />
+        </button>
         <span className="online-dot" title="服务正常" />
       </div>
 

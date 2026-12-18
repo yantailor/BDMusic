@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { EmptyState, NoCopyright, PageLoading } from '../components/Cards'
 import Cover from '../components/Cover'
 import { ConfirmDialog, Modal } from '../components/Dialogs'
-import SongTable from '../components/SongTable'
+import SongTable, { LoadMoreBar, useProgressiveList } from '../components/SongTable'
 import { playSongs } from '../player'
 import { useAppStore } from '../store'
 import type { PlaylistDetail } from '../types'
@@ -55,9 +55,18 @@ export default function PlaylistPage() {
     }
   }, [id, isLocal, reloadKey])
 
+  const songs = isLocal ? localPlaylist?.songs || [] : online?.songs || []
+  // 歌单可能有上千首，分批渲染 + 滚动加载
+  const {
+    visible: visibleSongs,
+    loaded: loadedSongs,
+    total: songTotal,
+    hasMore: songsHasMore,
+    loadMore: loadMoreSongs
+  } = useProgressiveList(songs, 80, id)
+
   if (loading) return <PageLoading rows={10} />
 
-  const songs = isLocal ? localPlaylist?.songs || [] : online?.songs || []
   const title = isLocal ? localPlaylist?.name || '歌单' : online?.name || route.title || '歌单'
   const cover = isLocal ? songs[0]?.picUrl : online?.cover || songs[0]?.picUrl
   const description = isLocal ? '收藏你喜欢的每一首歌。' : online?.description || ''
@@ -139,12 +148,22 @@ export default function PlaylistPage() {
       )}
 
       {songs.length > 0 && (
-        <SongTable
-          songs={songs}
-          showAlbum
-          onRemove={isLocal ? (song) => removeFromPlaylist(id, song.id) : undefined}
-          emptyText="暂无歌曲"
-        />
+        <>
+          <SongTable
+            songs={visibleSongs}
+            context={songs}
+            showAlbum
+            onRemove={isLocal ? (song) => removeFromPlaylist(id, song.id) : undefined}
+            emptyText="暂无歌曲"
+          />
+          <LoadMoreBar
+            loaded={loadedSongs}
+            total={songTotal}
+            hasMore={songsHasMore}
+            onLoadMore={loadMoreSongs}
+            unit="首"
+          />
+        </>
       )}
 
       {renameOpen && (

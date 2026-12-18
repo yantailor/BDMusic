@@ -1,9 +1,13 @@
 import { app, BrowserWindow, ipcMain, Menu, shell, session } from 'electron'
 import { existsSync, promises as fs } from 'fs'
 import { join } from 'path'
+import * as mediaCache from './media-cache'
 import { readLibrary, writeLibrary } from './music/store'
 import * as service from './music/service'
 import type { Song, TasteProfile } from './music/types'
+
+// 自定义缓存协议必须在 app ready 之前注册
+mediaCache.registerMediaScheme()
 
 let mainWindow: BrowserWindow | null = null
 
@@ -106,16 +110,23 @@ function createWindow(): void {
     if (!/^https?:\/\//i.test(params.src)) event.preventDefault()
   })
 
-  // webview 新开窗口一律交给系统浏览器；站内视频全屏时同步窗口全屏
+  // 内嵌视频站：站内链接（target=_blank / window.open）留在 webview 内跳转，站外才交给系统浏览器
   mainWindow.webContents.on('did-attach-webview', (_event, contents) => {
+    const siteHosts = embedHostsForSession(contents.session)
     contents.setWindowOpenHandler(({ url }) => {
+      if (isEmbedHost(siteHosts, url)) {
+        void contents.loadURL(url).catch(() => {
+          void shell.openExternal(url)
+        })
+        return { action: 'deny' }
+      }
       if (/^https?:\/\//i.test(url)) {
         void shell.openExternal(url)
       }
       return { action: 'deny' }
     })
     contents.on('will-navigate', (event, url) => {
-      // webview 里的 https 内部跳转允许
+      // webview 里的 https 站内 / 站外跳转照走在应用内；非 http(s) 协议交给系统处理
       if (!/^https?:\/\//i.test(url)) {
         event.preventDefault()
         void shell.openExternal(url)
@@ -137,11 +148,25 @@ function registerIpc(): void {
   ipcMain.handle('music:resolve', (_event, song: Song) => service.resolvePlay(song))
   ipcMain.handle('music:lyric', (_event, song: Song) => service.getLyricForSong(song))
   ipcMain.handle('music:artist', (_event, id: string) => service.getArtistPage(id))
+  ipcMain.handle(
+    'music:artist-songs',
+    (_event, id: string, offset: number, limit: number, markTrial: boolean) =>
+      service.getArtistSongsPage(id, offset, limit, markTrial)
+  )
   ipcMain.handle('music:album', (_event, id: string) => service.getAlbumPage(id))
   ipcMain.handle('music:playlist', (_event, id: string) => service.getPlaylistPage(id))
 
   ipcMain.handle('library:get', () => readLibrary())
   ipcMain.handle('library:save', (_event, data: unknown) => writeLibrary(data))
+
+  ipcMain.handle('cache:info', () => mediaCache.getCacheInfo())
+  ipcMain.handle('cache:choose-dir', () => mediaCache.pickCacheDir(mainWindow))
+  ipcMain.handle('cache:set-limit', (_event, bytes: number) => mediaCache.setCacheMaxBytes(bytes))
+  ipcMain.handle('cache:clear', () => mediaCache.clearCache())
+  ipcMain.handle('cache:open-dir', async () => {
+    const info = await mediaCache.getCacheInfo()
+    return shell.openPath(info.dir)
+  })
 
   ipcMain.handle('window:minimize', () => mainWindow?.minimize())
   ipcMain.handle('window:toggle-maximize', () => {
@@ -161,9 +186,47 @@ function registerIpc(): void {
 }
 
 // 内嵌视频站使用的独立会话分区（登录态 / Cookie 各自隔离，且不和音乐接口共用）
-const EMBED_PARTITIONS = ['persist:bilibili', 'persist:youtube']
+const EMBED_PARTITIONS = ['persist:bilibili', 'persist:douyin', 'persist:youtube']
+// 各站点的“站内域名”：命中这些域名（含子域）的链接留在应用内跳转，其余算站外
+const EMBED_SITE_HOSTS: Record<string, string[]> = {
+  'persist:bilibili': ['bilibili.com', 'bilibili.tv', 'b23.tv', 'hdslb.com'],
+  // 抖音除主站外还有视频 CDN（douyinvod 等）与图片/静态资源域，站内跳转一并放行
+  'persist:douyin': [
+    'douyin.com',
+    'iesdouyin.com',
+    'douyinvod.com',
+    'douyinpic.com',
+    'douyinstatic.com',
+    'douyincdn.com',
+    'snssdk.com'
+  ],
+  'persist:youtube': ['youtube.com', 'youtu.be', 'youtube-nocookie.com']
+}
 // 只放行播放需要的权限：全屏、指针锁定、写剪贴板；摄像头 / 麦克风 / 定位等一律拒绝
 const EMBED_ALLOWED_PERMISSIONS = new Set(['fullscreen', 'pointerLock', 'clipboard-sanitized-write'])
+
+function hostnameOf(url: string): string | null {
+  try {
+    return new URL(url).hostname.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+// 判断 url 是否属于给定域名列表（含子域）
+function isEmbedHost(hosts: string[], url: string): boolean {
+  const host = hostnameOf(url)
+  if (!host) return false
+  return hosts.some((item) => host === item || host.endsWith(`.${item}`))
+}
+
+// 根据 webview 所属会话分区返回该站点的站内域名列表（比按当前地址猜测可靠）
+function embedHostsForSession(guestSession: Electron.Session): string[] {
+  for (const partition of EMBED_PARTITIONS) {
+    if (session.fromPartition(partition) === guestSession) return EMBED_SITE_HOSTS[partition] ?? []
+  }
+  return []
+}
 
 function desktopUserAgent(userAgent: string): string {
   // 去掉 Electron / 应用名标识，站点会按普通 Chrome 处理（否则部分站点判为不支持的内嵌浏览器）
@@ -206,6 +269,8 @@ app.whenReady().then(() => {
   app.setAppUserModelId('com.bdmusic.desktop')
   hardenSession()
   configureEmbedPartitions()
+  mediaCache.registerMediaProtocol()
+  void mediaCache.ensureCacheReady()
   registerIpc()
   createWindow()
 

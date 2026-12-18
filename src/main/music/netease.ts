@@ -5,6 +5,7 @@ import type {
   ArtistInfo,
   ArtistPageData,
   ArtistRef,
+  ArtistSongsPage,
   ChartSummary,
   LyricPayload,
   PlaylistSummary,
@@ -201,6 +202,38 @@ export async function getArtistSongs(id: string): Promise<Song[]> {
   return enrichSongCovers(songs)
 }
 
+/**
+ * 歌手全部歌曲分页：接口单页最多返回 100 首（实测 limit 大于 100 时
+ * total / more 会不可靠），因此固定按 100 首切页，offset 递增翻到底。
+ */
+export async function getArtistSongsPage(
+  id: string,
+  offset = 0,
+  limit = 100
+): Promise<ArtistSongsPage> {
+  const safeLimit = Math.max(1, Math.min(Math.floor(limit) || 100, 100))
+  const safeOffset = Math.max(0, Math.floor(offset) || 0)
+  const url = `${BASE}/api/v1/artist/songs?id=${encodeURIComponent(id)}&limit=${safeLimit}&offset=${safeOffset}`
+  const data = await request<any>(url, { headers: NET_EASE_HEADERS, timeout: 15000 })
+
+  const seen = new Set<string>()
+  const songs: Song[] = []
+  for (const raw of Array.isArray(data?.songs) ? data.songs : []) {
+    const song = mapSong(raw)
+    if (!song || seen.has(song.id)) continue
+    seen.add(song.id)
+    songs.push(song)
+  }
+
+  // total 偶尔缺失或小于实际偏移，兜底用「已翻到的位置」保证进度显示正确
+  const total = Math.max(Number(data?.total) || 0, safeOffset + songs.length)
+  return {
+    songs: await enrichSongCovers(songs),
+    total,
+    hasMore: Boolean(data?.more) && songs.length > 0
+  }
+}
+
 export async function getArtistPage(id: string): Promise<ArtistPageData> {
   let artist: ArtistInfo | null = null
   let songs: Song[] = []
@@ -366,4 +399,58 @@ export async function getLyric(id: string): Promise<LyricPayload> {
     translated: data?.tlyric?.lyric || '',
     source: 'netease'
   }
+}
+
+export interface PlayUrlMeta {
+  /** 官方返回的播放地址，null 表示无版权/不可播 */
+  url: string | null
+  /** 试听片段结束秒数，0 表示不是试听 */
+  trialEnd: number
+}
+
+const playUrlMetaCache = new Map<string, { exp: number; meta: PlayUrlMeta }>()
+const PLAY_URL_META_TTL = 10 * 60 * 1000
+
+/**
+ * 批量查询网易云播放信息，用于判断哪些曲目官方只给试听片段。
+ * 一次请求最多 50 首，速度快（实测 50 首约 100ms）。
+ */
+export async function getPlayUrlMetas(ids: string[]): Promise<Map<string, PlayUrlMeta>> {
+  const result = new Map<string, PlayUrlMeta>()
+  const now = Date.now()
+  const missing: string[] = []
+  for (const id of ids) {
+    const hit = playUrlMetaCache.get(id)
+    if (hit && hit.exp > now) result.set(id, hit.meta)
+    else missing.push(id)
+  }
+
+  const chunks: string[][] = []
+  for (let index = 0; index < missing.length; index += 50) chunks.push(missing.slice(index, index + 50))
+
+  await Promise.all(
+    chunks.map(async (chunk) => {
+      try {
+        const data = await request<any>(
+          `${BASE}/api/song/enhance/player/url?ids=${encodeURIComponent(JSON.stringify(chunk))}&br=320000`,
+          { headers: NET_EASE_HEADERS, timeout: 5000, retries: 0 }
+        )
+        const list = Array.isArray(data?.data) ? data.data : []
+        for (const raw of list) {
+          const id = String(raw?.id ?? '')
+          if (!id) continue
+          const meta: PlayUrlMeta = {
+            url: raw?.url ? String(raw.url) : null,
+            trialEnd: Number(raw?.freeTrialInfo?.end) || 0
+          }
+          playUrlMetaCache.set(id, { exp: now + PLAY_URL_META_TTL, meta })
+          result.set(id, meta)
+        }
+      } catch {
+        // 单批失败不影响列表展示
+      }
+    })
+  )
+
+  return result
 }

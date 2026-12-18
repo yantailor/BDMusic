@@ -1,0 +1,214 @@
+import { probeAudio, request } from './http'
+import { buildDirectCandidate, buildMetingCandidates } from './meting'
+import type { PlayUrlCandidate, Song } from './types'
+
+/** 网易云试听片段的 CDN 路径特征（jd-musicrep-ts 即 30/45 秒试听） */
+const TRIAL_URL_HINTS = [/jd-musicrep-ts/i, /\/trial\//i, /[/_]preview[/_]/i]
+
+/** 明显不是原曲的版本，跨平台匹配时直接跳过 */
+const BAD_VERSION =
+  /(伴奏|纯音乐|纯享|铃声|片段|试听|翻唱|cover|karaoke|ktv|dj|remix|钢琴|吉他|口弦|八音盒|live|现场|演唱会|清唱|童声|女声版|男声版|mix|串烧)/i
+
+export interface ResolvedAudio {
+  candidate: PlayUrlCandidate
+  /** true=整曲，false=试听片段，null=服务端未给出长度、无法判定 */
+  full: boolean | null
+  /** 试听片段秒数 */
+  seconds?: number
+  /** 音频字节数 */
+  bytes: number
+}
+
+function expectedBytes(durationMs: number): number {
+  // 以 128kbps 的整曲大小作为基准：低于一半基本可以判定为试听片段
+  return (durationMs / 1000) * 16000
+}
+
+function classify(bytes: number, durationMs: number, finalUrl: string): { full: boolean | null; seconds?: number } {
+  const hintedTrial = TRIAL_URL_HINTS.some((re) => re.test(finalUrl))
+  if (!bytes || !durationMs) {
+    return hintedTrial ? { full: false, seconds: 30 } : { full: null }
+  }
+  const ratio = bytes / expectedBytes(durationMs)
+  const threshold = durationMs < 90_000 ? 0.75 : 0.5
+  if (ratio >= threshold) return { full: true }
+  const seconds = Math.round(bytes / 16000)
+  return {
+    full: false,
+    seconds: seconds >= 5 && seconds <= 90 ? seconds : undefined
+  }
+}
+
+async function probeCandidate(
+  candidate: PlayUrlCandidate,
+  order: number,
+  durationMs: number
+): Promise<(ResolvedAudio & { order: number }) | null> {
+  const info = await probeAudio(candidate.url).catch(() => null)
+  if (!info || !info.ok) return null
+  const type = info.contentType
+  if (type.includes('html') || type.includes('json')) return null
+  const looksAudio =
+    type.includes('audio') ||
+    type.includes('mpeg') ||
+    type.includes('octet-stream') ||
+    type.includes('mp4') ||
+    info.bytes > 40_000
+  if (!looksAudio) return null
+  const cls = classify(info.bytes, durationMs, info.finalUrl)
+  return { candidate, bytes: info.bytes, ...cls, order }
+}
+
+/** 网易云侧的所有候选地址（Meting 镜像 + 官方直链），按优先级排列 */
+export function buildNeteaseCandidates(song: Song): PlayUrlCandidate[] {
+  return [...buildMetingCandidates(song.id), buildDirectCandidate(song.id)]
+}
+
+/** 探测单个网易云候选，index 对应 buildNeteaseCandidates 的顺序（越小越优先） */
+export async function probeNeteaseCandidate(song: Song, index: number): Promise<ResolvedAudio | null> {
+  const candidate = buildNeteaseCandidates(song)[index]
+  if (!candidate) return null
+  const result = await probeCandidate(candidate, index, song.duration || 0).catch(() => null)
+  if (!result) return null
+  const { order: _order, ...rest } = result
+  return rest
+}
+
+/** 探测网易云官方直链 + 各 Meting 镜像，返回按优先级排序的可用候选 */
+export async function resolveNeteaseAudio(song: Song): Promise<ResolvedAudio[]> {
+  const candidates = buildNeteaseCandidates(song)
+  const probed = await Promise.all(candidates.map((_, index) => probeNeteaseCandidate(song, index)))
+  return probed.filter((item): item is ResolvedAudio => Boolean(item))
+}
+
+function normalizeName(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\(.*?\)|\[.*?\]|（.*?）|【.*?】|《.*?》/g, '')
+    .replace(/[\s\-_·.,，。!！?？'"“”‘’&/|]/g, '')
+}
+
+function artistKeys(names: string[]): string[] {
+  return names
+    .flatMap((name) => name.split(/[/&、,，]/))
+    .map((name) => normalizeName(name))
+    .filter(Boolean)
+}
+
+interface MiguTrack {
+  contentId: string
+  copyrightId: string
+  resourceType: string
+  name: string
+  singers: string[]
+}
+
+function miguMatches(song: Song, track: MiguTrack): boolean {
+  if (!track.contentId) return false
+  if (BAD_VERSION.test(track.name)) return false
+  if (normalizeName(track.name) !== normalizeName(song.name)) return false
+  const target = artistKeys(song.artists.map((artist) => artist.name))
+  const found = artistKeys(track.singers)
+  if (!target.length || !found.length) return false
+  return target.some((name) => found.some((other) => other === name || other.includes(name) || name.includes(other)))
+}
+
+async function searchMigu(song: Song): Promise<MiguTrack[]> {
+  const keyword = `${song.name} ${song.artists[0]?.name || ''}`.trim()
+  const url =
+    'https://app.c.nf.migu.cn/pc/v1.0/content/search_all.do' +
+    `?text=${encodeURIComponent(keyword)}&pageNo=1&pageSize=12&searchSwitch=${encodeURIComponent('{"song":1}')}`
+  const data = await request<any>(url, {
+    headers: { Referer: 'https://music.migu.cn/' },
+    timeout: 6000,
+    retries: 0
+  })
+  const list = Array.isArray(data?.songResultData?.result) ? data.songResultData.result : []
+  return list.map((item: any) => ({
+    contentId: String(item?.contentId || ''),
+    copyrightId: String(item?.copyrightId || ''),
+    resourceType: String(item?.resourceType || '2'),
+    name: String(item?.name || ''),
+    singers: Array.isArray(item?.singers) ? item.singers.map((s: any) => String(s?.name || '')).filter(Boolean) : []
+  }))
+}
+
+async function miguPlayUrl(track: MiguTrack): Promise<string | null> {
+  for (const flag of ['HQ', 'PQ']) {
+    const url =
+      'https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/sub/listenSong.do' +
+      `?toneFlag=${flag}&netType=00&userId=&ua=Android_migu&version=5.0.1` +
+      `&contentId=${encodeURIComponent(track.contentId)}&copyrightId=${encodeURIComponent(track.copyrightId)}` +
+      `&resourceType=${encodeURIComponent(track.resourceType)}&channel=0140001`
+    try {
+      const res = await fetch(url, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(6000),
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+          Referer: 'https://music.migu.cn/'
+        }
+      })
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location')
+        if (location) return location
+      }
+      await res.body?.cancel().catch(() => undefined)
+    } catch {
+      /* 换下一个码率 */
+    }
+  }
+  return null
+}
+
+/** 咪咕音乐兜底：按歌名+歌手严格匹配，再换取整曲地址 */
+export async function resolveMiguAudio(song: Song): Promise<ResolvedAudio[]> {
+  let tracks: MiguTrack[] = []
+  try {
+    tracks = await searchMigu(song)
+  } catch {
+    return []
+  }
+  const matched = tracks.filter((track) => miguMatches(song, track)).slice(0, 2)
+  for (const track of matched) {
+    const url = await miguPlayUrl(track)
+    if (!url) continue
+    const probed = await probeCandidate({ url, source: 'migu', label: '咪咕音乐·整曲' }, 20, song.duration || 0)
+    if (probed) {
+      const { order: _order, ...rest } = probed
+      return [rest]
+    }
+  }
+  return []
+}
+
+/**
+ * GD Studio 公开镜像：直接返回网易云整曲直链和文件大小，
+ * 对 VIP 曲目也能拿到 320k 整曲，作为 Meting 之外的第二个网易云来源。
+ */
+export async function resolveGdStudioAudio(song: Song): Promise<ResolvedAudio | null> {
+  const url =
+    'https://music-api.gdstudio.xyz/api.php?types=url' +
+    `&source=netease&id=${encodeURIComponent(song.id)}&br=320`
+  try {
+    const data = await request<any>(url, { timeout: 6500, retries: 0 })
+    const audioUrl = typeof data?.url === 'string' ? data.url : ''
+    if (!audioUrl) return null
+    const bytes = Number(data?.size) || 0
+    const bitrate = Number(data?.br) || 0
+    let cls = classify(bytes, song.duration || 0, audioUrl)
+    // 列表里没带时长时（如备用搜索源），用接口返回的大小和码率反推实际时长
+    if (cls.full === null && bytes > 0 && bitrate > 0) {
+      const seconds = (bytes * 8) / bitrate
+      cls = seconds >= 60 ? { full: true } : { full: false, seconds: Math.round(seconds) }
+    }
+    return {
+      candidate: { url: audioUrl, source: 'netease:gdstudio', label: '网易云·镜像源' },
+      bytes,
+      ...cls
+    }
+  } catch {
+    return null
+  }
+}

@@ -1,5 +1,5 @@
 import { Heart, ListPlus, Play, Trash2 } from 'lucide-react'
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { playSong } from '../player'
 import { useAppStore } from '../store'
 import type { Song } from '../types'
@@ -91,6 +91,11 @@ export default function SongTable({
               <div className="song-main">
                 <div className="song-title">
                   <span className="text-ellipsis">{song.name}</span>
+                  {song.trial && (
+                    <span className="trial-chip" title="原平台该曲目仅提供试听片段，播放时会自动尝试其他音源">
+                      仅试听{song.trialSeconds || 30}秒
+                    </span>
+                  )}
                 </div>
                 <div className="song-artist">
                   {song.artists.length ? (
@@ -226,7 +231,14 @@ export function SongGrid({ songs, context, emptyText = '暂无推荐' }: SongGri
               {active && <Equalizer playing={isPlaying} />}
             </div>
             <div className="song-grid-info">
-              <div className="song-grid-title text-ellipsis">{song.name}</div>
+              <div className="song-grid-title">
+                <span className="text-ellipsis">{song.name}</span>
+                {song.trial && (
+                  <span className="trial-chip" title="原平台该曲目仅提供试听片段，播放时会自动尝试其他音源">
+                    仅试听{song.trialSeconds || 30}秒
+                  </span>
+                )}
+              </div>
               <div className="song-grid-artist text-ellipsis">
                 {song.artists[0]?.id ? (
                   <button
@@ -256,6 +268,95 @@ export function SongGrid({ songs, context, emptyText = '暂无推荐' }: SongGri
           </div>
         )
       })}
+    </div>
+  )
+}
+
+/** 长列表每批渲染多少行 */
+export const LIST_BATCH_SIZE = 80
+
+/**
+ * 长列表分批渲染：先渲染前 pageSize 行，滚动到底部再追加一批。
+ * 几千首歌时不会一次性挂载所有行，避免首屏卡顿。
+ */
+export function useProgressiveList<T>(
+  items: T[],
+  pageSize = LIST_BATCH_SIZE,
+  resetKey?: string | number
+): { visible: T[]; loaded: number; total: number; hasMore: boolean; loadMore: () => void } {
+  const total = items.length
+  const [limit, setLimit] = useState(pageSize)
+
+  useEffect(() => {
+    setLimit(pageSize)
+  }, [resetKey, pageSize])
+
+  const shown = Math.min(limit, total)
+  return {
+    visible: shown >= total ? items : items.slice(0, shown),
+    loaded: shown,
+    total,
+    hasMore: shown < total,
+    loadMore: () => setLimit((value) => Math.min(Math.max(value, pageSize) + pageSize, total))
+  }
+}
+
+interface LoadMoreBarProps {
+  loaded: number
+  total: number
+  hasMore: boolean
+  loading?: boolean
+  onLoadMore: () => void
+  unit?: string
+}
+
+/**
+ * 长列表底部：显示「已加载 x / 共 y」，滚动到这里自动加载下一批，
+ * 同时保留手动按钮作为兜底（IntersectionObserver 不可用时也能翻页）。
+ */
+export function LoadMoreBar({
+  loaded,
+  total,
+  hasMore,
+  loading = false,
+  onLoadMore,
+  unit = '首'
+}: LoadMoreBarProps) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const loadRef = useRef(onLoadMore)
+  loadRef.current = onLoadMore
+
+  useEffect(() => {
+    const node = sentinelRef.current
+    if (!node || !hasMore || loading) return
+    if (typeof IntersectionObserver === 'undefined') return
+    const scrollRoot = node.closest('.content')
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) loadRef.current()
+      },
+      {
+        root: scrollRoot instanceof HTMLElement ? scrollRoot : null,
+        rootMargin: '600px 0px'
+      }
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+    // loaded 变化后重新观察：如果哨兵仍在视口内（列表还没填满），会继续加载下一批
+  }, [hasMore, loading, loaded])
+
+  if (!hasMore && total <= 30) return null
+
+  return (
+    <div className="list-more" ref={sentinelRef}>
+      <span className="list-more-text">
+        {hasMore ? `已加载 ${loaded} / ${total} ${unit}` : `已全部加载 · 共 ${total} ${unit}`}
+      </span>
+      {hasMore && (
+        <button className="ghost-btn" onClick={onLoadMore} disabled={loading}>
+          {loading ? '加载中…' : '加载更多'}
+        </button>
+      )}
     </div>
   )
 }

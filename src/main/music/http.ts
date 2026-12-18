@@ -62,21 +62,35 @@ export async function request<T = any>(url: string, options: RequestOptions = {}
   throw lastError instanceof Error ? lastError : new HttpError('网络请求失败')
 }
 
-export async function headRequest(url: string, timeout = 6500): Promise<{ ok: boolean; contentType: string; length: number }> {
+export interface AudioProbe {
+  ok: boolean
+  contentType: string
+  /** 音频总字节数，0 表示服务端未返回长度 */
+  bytes: number
+  /** 重定向后的真实地址（用于识别网易云试听路径） */
+  finalUrl: string
+}
+
+/**
+ * 探测一个音频候选地址：发一次 GET 拿响应头后立刻断开，不下载音频本体。
+ * 用长度判断「完整曲目 / 30 秒试听」（部分镜像不支持 HEAD 或 Range，会直接挂起）。
+ */
+export async function probeAudio(url: string, timeout = 5000): Promise<AudioProbe> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeout)
   try {
     const res = await fetch(url, {
-      method: 'HEAD',
-      signal: controller.signal,
       redirect: 'follow',
+      signal: controller.signal,
       headers: { 'User-Agent': UA, Accept: 'audio/*,*/*;q=0.8' }
     })
     const contentType = (res.headers.get('content-type') || '').toLowerCase()
-    const length = Number(res.headers.get('content-length') || 0)
-    return { ok: res.ok, contentType, length }
+    const bytes = Number(res.headers.get('content-length') || 0)
+    // 读完响应头即可，取消响应体避免下载整首
+    await res.body?.cancel().catch(() => undefined)
+    return { ok: res.ok, contentType, bytes, finalUrl: res.url || url }
   } catch {
-    return { ok: false, contentType: '', length: 0 }
+    return { ok: false, contentType: '', bytes: 0, finalUrl: url }
   } finally {
     clearTimeout(timer)
   }

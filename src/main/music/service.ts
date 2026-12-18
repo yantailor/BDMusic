@@ -1,10 +1,18 @@
 import { cached } from './cache'
-import { headRequest } from './http'
-import { buildDirectCandidate, buildMetingCandidates, getMetingLyric } from './meting'
+import { getCachedAudioUrl, readLyricCache, warmAudioCache, writeLyricCache } from '../media-cache'
+import { getMetingLyric } from './meting'
 import * as netease from './netease'
+import {
+  buildNeteaseCandidates,
+  probeNeteaseCandidate,
+  resolveGdStudioAudio,
+  resolveMiguAudio,
+  type ResolvedAudio
+} from './sources'
 import type {
   AlbumPageData,
   ArtistPageData,
+  ArtistSongsPage,
   HomeData,
   LyricPayload,
   PlaylistDetail,
@@ -17,7 +25,6 @@ import type {
 } from './types'
 import { vkeysSearch } from './vkeys'
 
-const DAY = 24 * 3600 * 1000
 const MINUTE = 60 * 1000
 
 const DEFAULT_SEEDS = [
@@ -120,6 +127,32 @@ async function searchWithFallback(keyword: string, limit: number, offset: number
   }
 }
 
+/** 列表里最多探测多少首，避免长歌单请求过多 */
+const TRIAL_HINT_LIMIT = 150
+
+/**
+ * 批量标注「官方仅提供试听」的曲目：
+ * 只多打一次网易云接口（50 首/次），用于列表上的小标签。
+ */
+async function markTrialSongs(songs: Song[]): Promise<Song[]> {
+  const ids = songs
+    .slice(0, TRIAL_HINT_LIMIT)
+    .map((song) => song.id)
+    .filter((id) => /^\d+$/.test(id))
+  if (!ids.length) return songs
+  try {
+    const metas = await netease.getPlayUrlMetas(ids)
+    if (!metas.size) return songs
+    return songs.map((song) => {
+      const meta = metas.get(song.id)
+      if (!meta || meta.trialEnd <= 0) return song
+      return { ...song, trial: true, trialSeconds: meta.trialEnd }
+    })
+  } catch {
+    return songs
+  }
+}
+
 export async function searchAll(keyword: string): Promise<SearchResult> {
   const kw = keyword.trim()
   if (!kw) {
@@ -146,6 +179,7 @@ export async function searchAll(keyword: string): Promise<SearchResult> {
           source = 'none'
         }
       }
+      songs = await markTrialSongs(songs)
 
       return {
         songs,
@@ -284,91 +318,175 @@ export async function getRecommend(profile: TasteProfile | null | undefined, pag
   }
 }
 
-async function probeCandidate(candidate: PlayUrlCandidate, order: number): Promise<{
-  candidate: PlayUrlCandidate
-  audio: boolean
-  order: number
-  length: number
-}> {
-  const info = await headRequest(candidate.url)
-  const type = info.contentType
-  const isHtml = type.includes('html') || type.includes('json')
-  const audio = info.ok && !isHtml && (type.includes('audio') || type.includes('mpeg') || type.includes('octet-stream') || info.length > 50000)
-  const plausible = info.length === 0 || info.length > 30000
-  return { candidate, audio: audio && plausible, order, length: info.length }
+function sourceRank(source: string): number {
+  if (source.includes('qijieya')) return 0
+  if (source === 'netease:gdstudio') return 1
+  if (source.includes('injahow')) return 2
+  if (source === 'netease:outer') return 3
+  if (source === 'migu') return 4
+  return 5
 }
 
-function normalizeTitle(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/\(.*?\)|\[.*?\]|（.*?）|【.*?】/g, '')
-    .replace(/\s+/g, '')
-}
-
-async function findAlternateCandidates(song: Song): Promise<PlayUrlCandidate[]> {
-  const artist = song.artists[0]?.name || ''
-  try {
-    const found = await netease.searchSongs(`${song.name} ${artist}`.trim(), 10)
-    const target = normalizeTitle(song.name)
-    const alternatives = found
-      .filter((item) => item.id !== song.id && normalizeTitle(item.name).includes(target.slice(0, Math.max(2, Math.floor(target.length * 0.6)))))
-      .slice(0, 2)
-    return alternatives.flatMap((item) => buildMetingCandidates(item.id, '替代音源'))
-  } catch {
-    return []
+function dedupeByUrl(items: ResolvedAudio[]): ResolvedAudio[] {
+  const seen = new Set<string>()
+  const output: ResolvedAudio[] = []
+  for (const item of items) {
+    if (seen.has(item.candidate.url)) continue
+    seen.add(item.candidate.url)
+    output.push(item)
   }
+  return output
+}
+
+/**
+ * 并发探测所有音源，谁先给出「整曲」就先返回，避免用户干等；
+ * 拿到第一份整曲后再留一小段宽限期，给优先级更高的镜像一点机会。
+ */
+async function collectCandidates(song: Song): Promise<ResolvedAudio[]> {
+  const neteaseCount = buildNeteaseCandidates(song).length
+  const tasks: Array<{ priority: number; promise: Promise<ResolvedAudio | null> }> = []
+  for (let index = 0; index < neteaseCount; index++) {
+    tasks.push({ priority: index, promise: probeNeteaseCandidate(song, index) })
+  }
+  // GD Studio 镜像能直接返回整曲直链，排在备用试听源之前
+  tasks.push({ priority: 5, promise: resolveGdStudioAudio(song) })
+  // 咪咕作为跨平台兜底，优先级排在网易云各镜像之后
+  tasks.push({
+    priority: 10,
+    promise: resolveMiguAudio(song).then((list) => list[0] || null)
+  })
+
+  const collected: ResolvedAudio[] = []
+  return new Promise<ResolvedAudio[]>((resolve) => {
+    let settled = 0
+    let closed = false
+    let graceTimer: ReturnType<typeof setTimeout> | null = null
+    const finish = (): void => {
+      if (closed) return
+      closed = true
+      if (graceTimer) clearTimeout(graceTimer)
+      clearTimeout(hardTimer)
+      resolve([...collected])
+    }
+    const hardTimer = setTimeout(finish, 5500)
+
+    for (const task of tasks) {
+      task.promise
+        .then((item) => {
+          if (!item) return
+          collected.push(item)
+          if (item.full !== true) return
+          // 最高优先级镜像的整曲直接采用；其他来源先留 700ms 给更高优先级
+          if (task.priority === 0) finish()
+          else if (!graceTimer) graceTimer = setTimeout(finish, 700)
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          settled += 1
+          if (settled === tasks.length) finish()
+        })
+    }
+  })
+}
+
+/**
+ * 多源并发解析：网易云直链/Meting 镜像优先，咪咕音乐兜底。
+ * 只有「整曲」候选排在最前面，试听片段仅在没有整曲时才返回并打上标记。
+ */
+async function resolveAcrossSources(song: Song): Promise<ResolvePlayResult> {
+  const all = await collectCandidates(song)
+  const byRank = (a: ResolvedAudio, b: ResolvedAudio): number =>
+    sourceRank(a.candidate.source) - sourceRank(b.candidate.source)
+  const ordered = dedupeByUrl([
+    ...all.filter((item) => item.full === true).sort(byRank),
+    ...all.filter((item) => item.full === null).sort(byRank),
+    ...all.filter((item) => item.full === false).sort(byRank)
+  ])
+
+  if (ordered.length) {
+    const onlyTrial = !ordered.some((item) => item.full !== false)
+    const seconds = ordered.find((item) => item.full === false && item.seconds)?.seconds
+    if (onlyTrial) {
+      for (const item of ordered) {
+        item.candidate.label = item.seconds
+          ? `仅试听 ${item.seconds} 秒 · ${item.candidate.label}`
+          : `仅试听片段 · ${item.candidate.label}`
+      }
+    }
+    return {
+      candidates: ordered.map((item) => item.candidate).slice(0, 4),
+      available: true,
+      trial: onlyTrial,
+      trialSeconds: onlyTrial ? seconds : undefined,
+      resolvedSource: ordered[0].candidate.source
+    }
+  }
+
+  // 探测全部失败时仍返回网易云候选，交给播放器做最后一次尝试（与旧行为一致）
+  return { candidates: buildNeteaseCandidates(song), available: false }
 }
 
 export async function resolvePlay(song: Song): Promise<ResolvePlayResult> {
   const artistKey = song.artists.map((a) => a.name).join('/')
   const key = `play:${song.id}:${song.name}:${artistKey}`
-  return cached(
-    key,
-    8 * MINUTE,
-    async () => {
-      const base: PlayUrlCandidate[] = [...buildMetingCandidates(song.id), buildDirectCandidate(song.id)]
-      const probed = await Promise.all(base.map((candidate, index) => probeCandidate(candidate, index)))
-      const healthy = probed.filter((item) => item.audio).sort((a, b) => a.order - b.order)
+  // 旧版本可能把 30 秒试听片段缓存到了备用镜像地址下，这类曲目不能直接吃缓存
+  let trialHint = song.trial === true || song.fee === 1 || song.fee === 4
+  if (!trialHint && song.fee === undefined) {
+    try {
+      const meta = (await netease.getPlayUrlMetas([song.id])).get(song.id)
+      trialHint = Boolean(meta && meta.trialEnd > 0)
+    } catch {
+      /* 查不到时按非试听处理 */
+    }
+  }
 
-      if (healthy.length) {
-        return { candidates: healthy.map((item) => item.candidate).slice(0, 4), available: true }
-      }
+  // 先查磁盘缓存：命中直接走本地文件，秒开且不重复消耗流量
+  const localCandidates: PlayUrlCandidate[] = []
+  for (const candidate of buildNeteaseCandidates(song)) {
+    if (trialHint && candidate.source.includes('injahow')) continue
+    const localUrl = await getCachedAudioUrl(candidate.url)
+    if (localUrl) {
+      localCandidates.push({ url: localUrl, source: 'local-cache', label: `本地缓存 · ${candidate.label}` })
+    }
+  }
+  if (localCandidates.length) return { candidates: localCandidates, available: true }
 
-      const alternates = await findAlternateCandidates(song)
-      if (alternates.length) {
-        const altProbed = await Promise.all(alternates.map((candidate, index) => probeCandidate(candidate, 10 + index)))
-        const altHealthy = altProbed.filter((item) => item.audio)
-        if (altHealthy.length) {
-          return { candidates: altHealthy.map((item) => item.candidate).slice(0, 4), available: true }
-        }
-      }
+  const result = await cached(key, 8 * MINUTE, () => resolveAcrossSources(song), { allowStale: false })
 
-      return { candidates: base, available: false }
-    },
-    { allowStale: false }
-  )
+  // 播放的同时把音频落到本地磁盘，下次切到这首直接读文件（试听片段不缓存）
+  if (result.available && result.candidates.length && !result.trial) {
+    warmAudioCache(result.candidates[0].url)
+  }
+  return result
 }
 
 export async function getLyricForSong(song: Song): Promise<LyricPayload> {
-  return cached(
-    `lyric:${song.id}`,
-    3 * DAY,
-    async () => {
-      try {
-        const direct = await netease.getLyric(song.id)
-        if (direct.raw) return direct
-      } catch {
-        /* fall through */
-      }
-      try {
-        const raw = await getMetingLyric(song.id)
-        return { raw, translated: '', source: 'meting' }
-      } catch {
-        return { raw: '', translated: '', source: 'none' }
-      }
-    },
-    { allowStale: true }
-  )
+  const cachedLyric = await readLyricCache(song.id)
+  if (cachedLyric) {
+    try {
+      return JSON.parse(cachedLyric) as LyricPayload
+    } catch {
+      /* 缓存损坏时重新拉取 */
+    }
+  }
+
+  let payload: LyricPayload = { raw: '', translated: '', source: 'none' }
+  try {
+    const direct = await netease.getLyric(song.id)
+    if (direct.raw) payload = direct
+  } catch {
+    /* 走备用音源 */
+  }
+  if (!payload.raw) {
+    try {
+      const raw = await getMetingLyric(song.id)
+      if (raw) payload = { raw, translated: '', source: 'meting' }
+    } catch {
+      /* 保留空歌词，同样写入缓存避免反复请求 */
+    }
+  }
+  await writeLyricCache(song.id, JSON.stringify(payload))
+  return payload
 }
 
 export async function getArtistPage(id: string): Promise<ArtistPageData> {
@@ -377,10 +495,33 @@ export async function getArtistPage(id: string): Promise<ArtistPageData> {
     3600 * 1000,
     async () => {
       try {
-        return await netease.getArtistPage(id)
+        const page = await netease.getArtistPage(id)
+        return { ...page, songs: await markTrialSongs(page.songs) }
       } catch {
         return { artist: null, songs: [], albums: [], available: false }
       }
+    },
+    { allowStale: true }
+  )
+}
+
+/**
+ * 歌手全部歌曲分页（每页最多 100 首）。
+ * 首屏才探测「仅试听」标记，后续分页跳过探测，避免翻页时多打一堆接口。
+ */
+export async function getArtistSongsPage(
+  id: string,
+  offset = 0,
+  limit = 100,
+  markTrial = false
+): Promise<ArtistSongsPage> {
+  return cached(
+    `artist-songs:${id}:${offset}:${limit}:${markTrial ? 'trial' : 'plain'}`,
+    30 * MINUTE,
+    async () => {
+      const page = await netease.getArtistSongsPage(id, offset, limit)
+      if (!markTrial || !page.songs.length) return page
+      return { ...page, songs: await markTrialSongs(page.songs) }
     },
     { allowStale: true }
   )
@@ -392,7 +533,8 @@ export async function getAlbumPage(id: string): Promise<AlbumPageData> {
     3600 * 1000,
     async () => {
       try {
-        return await netease.getAlbumPage(id)
+        const page = await netease.getAlbumPage(id)
+        return { ...page, songs: await markTrialSongs(page.songs) }
       } catch {
         return { album: null, songs: [], available: false }
       }
@@ -410,7 +552,7 @@ export async function getPlaylistPage(id: string): Promise<PlaylistDetail | null
         const detail = await netease.getPlaylistDetail(id)
         return {
           ...detail.playlist,
-          songs: detail.songs,
+          songs: await markTrialSongs(detail.songs),
           songCount: detail.songs.length
         }
       } catch {

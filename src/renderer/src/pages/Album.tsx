@@ -2,6 +2,7 @@ import { CalendarDays, Heart, ListPlus, Play } from 'lucide-react'
 import { Fragment, useEffect, useState } from 'react'
 import { EmptyState, NoCopyright, PageLoading } from '../components/Cards'
 import Cover from '../components/Cover'
+import { LoadMoreBar, useProgressiveList } from '../components/SongTable'
 import { playSongs } from '../player'
 import { useAppStore } from '../store'
 import type { AlbumPageData, Song } from '../types'
@@ -50,10 +51,19 @@ export default function AlbumPage() {
     }
   }, [id])
 
+  const songs = data?.songs || []
+  // 长专辑分批渲染，滚到底部再追加
+  const {
+    visible: visibleSongs,
+    loaded: loadedTracks,
+    total: trackTotal,
+    hasMore: tracksHasMore,
+    loadMore: loadMoreTracks
+  } = useProgressiveList(songs, 80, id)
+
   if (loading) return <PageLoading rows={12} />
 
   const album = data?.album || null
-  const songs = data?.songs || []
   const title = album?.name || route.title || '专辑'
   const publishDate = album?.publishTime
     ? new Date(album.publishTime).toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' })
@@ -182,8 +192,9 @@ export default function AlbumPage() {
       {/* ===== 歌曲列表 ===== */}
       {tab === 'songs' &&
         (songs.length ? (
-          <div className="album-tracklist">
-            {songs.map((song, i) => {
+          <>
+            <div className="album-tracklist">
+              {visibleSongs.map((song, i) => {
               const liked = isLiked(song)
               return (
                 <div
@@ -230,6 +241,11 @@ export default function AlbumPage() {
                     {song.fee !== undefined && song.fee > 0 && (
                       <span className="vip-tag">VIP</span>
                     )}
+                    {song.trial && (
+                      <span className="trial-chip" title="原平台该曲目仅提供试听片段，播放时会自动尝试其他音源">
+                        仅试听{song.trialSeconds || 30}秒
+                      </span>
+                    )}
                   </div>
                   <div className="track-artists">
                     {song.artists.map((a) => a.name).join(' / ')}
@@ -238,7 +254,15 @@ export default function AlbumPage() {
                 </div>
               )
             })}
-          </div>
+            </div>
+            <LoadMoreBar
+              loaded={loadedTracks}
+              total={trackTotal}
+              hasMore={tracksHasMore}
+              onLoadMore={loadMoreTracks}
+              unit="首"
+            />
+          </>
         ) : (
           <NoCopyright detail="该专辑暂无可播放曲目（第三方接口无版权数据）" />
         ))}

@@ -27,12 +27,32 @@ export function formatDate(value?: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+export function formatBytes(bytes: number): string {
+  const value = Number(bytes) || 0
+  if (value < 1024) return `${Math.max(0, Math.round(value))} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let size = value / 1024
+  let index = 0
+  while (size >= 1024 && index < units.length - 1) {
+    size /= 1024
+    index += 1
+  }
+  return `${size >= 100 ? Math.round(size) : size.toFixed(1).replace(/\.0$/, '')} ${units[index]}`
+}
+
 export function artistsText(song: Song): string {
   return song.artists.map((artist) => artist.name).join(' / ') || '未知歌手'
 }
 
 export function coverOf(song: Song): string | undefined {
   return song.picUrl || song.album?.picUrl
+}
+
+/** 把远程封面地址换成主进程的本地缓存协议地址 */
+export function coverCacheUrl(src?: string): string | undefined {
+  if (!src) return undefined
+  if (!/^https?:\/\//i.test(src)) return src
+  return `bdmusic://cover/${encodeURIComponent(src)}`
 }
 
 function hash(text: string): number {

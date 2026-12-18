@@ -14,10 +14,10 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { advance, previous, seek, togglePlay } from '../player'
 import { useAppStore } from '../store'
-import { artistsText, cn, formatTime } from '../utils'
+import { cn, formatTime } from '../utils'
 import Cover from './Cover'
 import Slider from './Slider'
 
@@ -36,12 +36,28 @@ export default function PlayerBar() {
   const setMode = useAppStore((state) => state.setMode)
   const setShowQueue = useAppStore((state) => state.setShowQueue)
   const setShowNowPlaying = useAppStore((state) => state.setShowNowPlaying)
+  const navigate = useAppStore((state) => state.navigate)
+  const showToast = useAppStore((state) => state.showToast)
   const lastVolume = useRef(volume || 0.75)
   const [seekPreview, setSeekPreview] = useState<number | null>(null)
 
   const isLiked = Boolean(song && likes.some((item) => item.id === song.id))
   const total = duration || song?.duration || 0
   const shownProgress = Math.min(progress, total || progress)
+
+  const openAlbumOrArtist = (): void => {
+    if (!song) return
+    if (song.album?.id) {
+      navigate({ page: 'album', id: song.album.id, title: song.album.name })
+      return
+    }
+    const artist = song.artists.find((item) => item.id)
+    if (artist?.id) {
+      navigate({ page: 'artist', id: artist.id, title: artist.name })
+      return
+    }
+    showToast('这首歌没有关联的专辑或歌手信息')
+  }
 
   const toggleMute = (): void => {
     if (volume > 0) {
@@ -59,16 +75,55 @@ export default function PlayerBar() {
       <div className="player-left">
         <button className="player-cover-btn" onClick={() => setShowNowPlaying(true)} aria-label="打开播放页">
           <Cover src={song?.picUrl || song?.album?.picUrl} alt={song?.name || '未播放'} seed={song?.id} className="player-cover" iconSize={18} />
-          {song && (
-            <span className="player-cover-hint">
-              <ChevronUp size={15} />
+          {isLoading ? (
+            <span className="player-cover-loading">
+              <Loader2 size={16} className="spin" />
             </span>
+          ) : (
+            song && (
+              <span className="player-cover-hint">
+                <ChevronUp size={15} />
+              </span>
+            )
           )}
         </button>
-        <div className="player-meta">
-          <div className="player-title text-ellipsis">{song?.name || '还没有播放歌曲'}</div>
+        <div className="player-meta" key={song?.id || 'empty'}>
+          <div className="player-title">
+            {song ? (
+              <button
+                className="player-link player-link-title text-ellipsis"
+                onClick={openAlbumOrArtist}
+                title={song.album?.id ? `查看专辑：${song.album.name}` : '查看歌手'}
+              >
+                {song.name}
+              </button>
+            ) : (
+              <span className="text-ellipsis">还没有播放歌曲</span>
+            )}
+            {isLoading && <span className="buffering-chip">加载中</span>}
+            {song?.trial && <span className="trial-chip">仅试听{song.trialSeconds || 30}秒</span>}
+          </div>
           <div className="player-artist text-ellipsis">
-            {song ? artistsText(song) : '选择一首歌开始享受音乐'}
+            {!song
+              ? '选择一首歌开始享受音乐'
+              : song.artists.length
+                ? song.artists.map((artist, index) => (
+                    <Fragment key={`${artist.name}-${index}`}>
+                      {index > 0 && <span className="slash"> / </span>}
+                      {artist.id ? (
+                        <button
+                          className="player-link"
+                          onClick={() => navigate({ page: 'artist', id: artist.id, title: artist.name })}
+                          title={`查看歌手：${artist.name}`}
+                        >
+                          {artist.name}
+                        </button>
+                      ) : (
+                        <span>{artist.name}</span>
+                      )}
+                    </Fragment>
+                  ))
+                : '未知歌手'}
           </div>
         </div>
         <button
@@ -120,7 +175,7 @@ export default function PlayerBar() {
             <Repeat1 size={16} />
           </button>
         </div>
-        <div className="progress-row">
+        <div className={cn('progress-row', isLoading && 'is-loading')}>
           <span className="time">{formatTime(seekPreview ?? shownProgress)}</span>
           <Slider
             value={shownProgress}

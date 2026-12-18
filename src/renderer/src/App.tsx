@@ -16,7 +16,9 @@ import PlaylistPage from './pages/Playlist'
 import ArtistPage from './pages/Artist'
 import AlbumPage from './pages/Album'
 import BilibiliPage from './pages/Bilibili'
+import DouyinPage from './pages/Douyin'
 import YoutubePage from './pages/Youtube'
+import SettingsPage from './pages/Settings'
 import { LikesPage, LocalPage, RecentPage } from './pages/Library'
 import logo from './assets/logo.png'
 
@@ -93,8 +95,12 @@ function RouteView() {
       return <RecentPage />
     case 'local':
       return <LocalPage />
+    case 'settings':
+      return <SettingsPage />
     case 'bilibili':
       return <BilibiliPage />
+    case 'douyin':
+      return <DouyinPage />
     case 'youtube':
       return <YoutubePage />
     default:

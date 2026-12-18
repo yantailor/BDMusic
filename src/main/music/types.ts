@@ -19,6 +19,10 @@ export interface Song {
   source: string
   fee?: number
   available?: boolean
+  /** 原平台（网易云）只提供试听片段，列表里给出提示 */
+  trial?: boolean
+  /** 试听片段时长（秒） */
+  trialSeconds?: number
 }
 
 export interface PlaylistSummary {
@@ -99,6 +103,15 @@ export interface ArtistPageData {
   available: boolean
 }
 
+/** 歌手全部歌曲的分页结果 */
+export interface ArtistSongsPage {
+  songs: Song[]
+  /** 曲库里该歌手的歌曲总数 */
+  total: number
+  /** 是否还有下一页 */
+  hasMore: boolean
+}
+
 export interface AlbumPageData {
   album: {
     id: string
@@ -128,6 +141,12 @@ export interface PlayUrlCandidate {
 export interface ResolvePlayResult {
   candidates: PlayUrlCandidate[]
   available: boolean
+  /** 所有可用候选都只有试听片段 */
+  trial?: boolean
+  /** 试听片段秒数（无法判定时为空） */
+  trialSeconds?: number
+  /** 实际优先使用的音源，如 netease / migu */
+  resolvedSource?: string
 }
 
 export interface TasteProfile {
@@ -142,4 +161,26 @@ export interface RecommendResult {
   reason: string
   seeds: string[]
   source: string
+}
+
+/** 本地磁盘缓存分类：音频 / 封面 / 歌词 */
+export type CacheKind = 'audio' | 'cover' | 'lyric'
+
+export interface CacheKindStat {
+  kind: CacheKind
+  count: number
+  bytes: number
+}
+
+export interface CacheInfo {
+  /** 当前缓存根目录（绝对路径） */
+  dir: string
+  /** 容量上限（字节） */
+  maxBytes: number
+  /** 已占用空间（字节） */
+  usedBytes: number
+  /** 缓存文件总数 */
+  count: number
+  /** 分类明细 */
+  kinds: CacheKindStat[]
 }

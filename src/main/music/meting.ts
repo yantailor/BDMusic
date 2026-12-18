@@ -8,8 +8,10 @@ interface Mirror {
 }
 
 export const METING_MIRRORS: Mirror[] = [
-  { name: 'injahow', label: 'Meting·主源', base: 'https://api.injahow.cn/meting/' },
-  { name: 'qijieya', label: 'Meting·备源', base: 'https://api.qijieya.cn/meting/' }
+  // qijieya 能拿到完整曲目（VIP 曲目也是整曲），优先探测
+  { name: 'qijieya', label: 'Meting·整曲源', base: 'https://api.qijieya.cn/meting/' },
+  // injahow 对 VIP 曲目常回 30 秒试听片段，作为备选
+  { name: 'injahow', label: 'Meting·备用源', base: 'https://api.injahow.cn/meting/' }
 ]
 
 export function metingPlayUrl(base: string, id: string): string {

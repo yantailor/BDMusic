@@ -6,9 +6,14 @@ const audio = new Audio()
 audio.preload = 'auto'
 audio.volume = useAppStore.getState().volume
 
+/** 候选音源从设置 src 到可以播放的最长等待时间 */
+const READY_TIMEOUT = 15000
+
 let loadSeq = 0
 let consecutiveFailures = 0
 let initialized = false
+/** 用户期望的播放状态：切歌后音频就绪时据此决定是否自动播放 */
+let desiredPlaying = false
 const prefetching = new Set<string>()
 
 function api(): Window['bdMusic'] {
@@ -19,40 +24,42 @@ function store(): ReturnType<typeof useAppStore.getState> {
   return useAppStore.getState()
 }
 
-function attemptPlay(url: string): Promise<void> {
-  return new Promise((resolve, reject) => {
+/** 立即释放上一首的音频，保证界面和声音同步切换 */
+function releaseAudio(): void {
+  try {
+    audio.pause()
+    audio.removeAttribute('src')
+    audio.load()
+  } catch {
+    /* 释放失败不影响后续加载 */
+  }
+}
+
+/** 等待音频真正可以播放，超时或出错返回 false */
+function waitUntilReady(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
     let settled = false
-    const cleanup = (): void => {
+    const finish = (ok: boolean): void => {
       if (settled) return
       settled = true
-      audio.removeEventListener('playing', onPlaying)
+      audio.removeEventListener('canplay', onCanPlay)
       audio.removeEventListener('error', onError)
       clearTimeout(timer)
+      resolve(ok)
     }
-    const onPlaying = (): void => {
-      cleanup()
-      resolve()
-    }
+    const onCanPlay = (): void => finish(true)
     const onError = (): void => {
-      cleanup()
-      reject(new Error('audio error'))
+      // 释放上一首时清空 src 可能抛出 error，这里只认当前这一首的错误
+      if (!audio.error || audio.src !== expected) return
+      finish(false)
     }
-    const timer = setTimeout(() => {
-      cleanup()
-      reject(new Error('audio timeout'))
-    }, 15000)
+    const timer = setTimeout(() => finish(false), READY_TIMEOUT)
 
-    audio.addEventListener('playing', onPlaying)
-    audio.addEventListener('error', onError)
     audio.src = url
+    const expected = audio.src
+    audio.addEventListener('canplay', onCanPlay)
+    audio.addEventListener('error', onError)
     audio.load()
-    const attempt = audio.play()
-    if (attempt) {
-      attempt.catch((err) => {
-        cleanup()
-        reject(err)
-      })
-    }
   })
 }
 
@@ -75,16 +82,20 @@ async function loadCurrent(): Promise<void> {
   const state = store()
   const song = getCurrentSong(state)
   const seq = ++loadSeq
+
+  desiredPlaying = true
+  // 切歌的第一时间停掉上一首，避免“界面换歌、声音还在放旧歌”
+  releaseAudio()
+  state.setPlaying(false)
+  state.setProgress(0)
+  state.setDuration(song?.duration || 0)
+
   if (!song) {
-    audio.pause()
-    audio.removeAttribute('src')
     state.setLoading(false)
     return
   }
 
   state.setLoading(true)
-  state.setProgress(0)
-  state.setDuration(0)
   void loadLyrics(song, seq)
 
   let candidates: { url: string }[] = []
@@ -98,29 +109,41 @@ async function loadCurrent(): Promise<void> {
 
   for (const candidate of candidates) {
     if (seq !== loadSeq) return
-    try {
-      await attemptPlay(candidate.url)
-    } catch {
-      continue
-    }
+    const ready = await waitUntilReady(candidate.url)
     if (seq !== loadSeq) return
-    state.setLoading(false)
+    if (!ready) continue
+
     consecutiveFailures = 0
-    if (audio.duration && Number.isFinite(audio.duration)) {
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
       store().setDuration(audio.duration * 1000)
     }
     store().recordPlay(song)
     updateMediaSession(song)
     prefetchNext()
     void maybeExtendRadio()
+
+    if (desiredPlaying) {
+      try {
+        await audio.play()
+      } catch {
+        if (seq === loadSeq) store().setPlaying(false)
+      }
+    } else {
+      store().setPlaying(false)
+    }
+    if (seq !== loadSeq) return
+    // 真正开始播放后再收起加载态，避免按钮闪一下
+    state.setLoading(false)
     return
   }
 
   if (seq !== loadSeq) return
-  store().setLoading(false)
-  store().setPlaying(false)
+  state.setLoading(false)
+  state.setPlaying(false)
+  desiredPlaying = false
+  releaseAudio()
   consecutiveFailures += 1
-  store().showToast('该歌曲暂无可用音源，已自动跳过')
+  state.showToast(candidates.length ? '音源加载失败，已自动切换下一首' : '这首歌暂时没有可用音源，已自动跳过')
 
   const limit = Math.min(Math.max(store().queue.length, 2), 8)
   if (consecutiveFailures >= limit) {
@@ -129,7 +152,9 @@ async function loadCurrent(): Promise<void> {
     store().showToast('当前队列暂无可播放的歌曲，请稍后再试')
     return
   }
-  setTimeout(() => advance(false), 320)
+  setTimeout(() => {
+    if (seq === loadSeq) advance(false)
+  }, 320)
 }
 
 function updateMediaSession(song: Song): void {
@@ -142,8 +167,14 @@ function updateMediaSession(song: Song): void {
       album: song.album?.name || '',
       artwork: cover ? [{ src: cover, sizes: '300x300', type: 'image/jpeg' }] : []
     })
-    navigator.mediaSession.setActionHandler('play', () => store().setPlaying(true))
-    navigator.mediaSession.setActionHandler('pause', () => store().setPlaying(false))
+    navigator.mediaSession.setActionHandler('play', () => {
+      desiredPlaying = true
+      store().setPlaying(true)
+    })
+    navigator.mediaSession.setActionHandler('pause', () => {
+      desiredPlaying = false
+      store().setPlaying(false)
+    })
     navigator.mediaSession.setActionHandler('nexttrack', () => advance(true))
     navigator.mediaSession.setActionHandler('previoustrack', () => previous())
   } catch {
@@ -198,14 +229,24 @@ function randomOtherIndex(length: number, current: number): number {
   return index
 }
 
+function restartCurrent(): void {
+  if (!audio.src) {
+    void loadCurrent()
+    return
+  }
+  audio.currentTime = 0
+  store().setProgress(0)
+  desiredPlaying = true
+  void audio.play().catch(() => undefined)
+}
+
 export function advance(manual = false): void {
   const state = store()
   const { queue, currentIndex, mode, radioActive } = state
   if (!queue.length) return
 
   if (mode === 'single' && !manual) {
-    audio.currentTime = 0
-    void audio.play().catch(() => undefined)
+    restartCurrent()
     return
   }
 
@@ -225,8 +266,7 @@ export function advance(manual = false): void {
     nextIndex = 0
   }
   if (nextIndex === currentIndex && queue.length === 1) {
-    audio.currentTime = 0
-    void audio.play().catch(() => undefined)
+    restartCurrent()
     return
   }
   state.setIndex(nextIndex)
@@ -244,17 +284,40 @@ export function previous(): void {
   else if (state.queue.length > 1) state.setIndex(state.queue.length - 1)
 }
 
+function cancelPendingLoad(): void {
+  loadSeq += 1
+  desiredPlaying = false
+  releaseAudio()
+  const state = store()
+  state.setLoading(false)
+  state.setPlaying(false)
+  state.setProgress(0)
+}
+
 export function togglePlay(): void {
   const state = store()
   if (!state.queue.length) {
     state.showToast('播放队列还是空的，先去挑首歌吧')
     return
   }
-  if (!audio.src) {
-    state.setIndex(state.currentIndex)
+  if (state.isLoading) {
+    // 加载中再次点击视为取消本次播放，回到待播放状态
+    cancelPendingLoad()
     return
   }
-  state.setPlaying(!state.isPlaying)
+  if (!audio.src) {
+    desiredPlaying = true
+    void loadCurrent()
+    return
+  }
+  const next = !state.isPlaying
+  desiredPlaying = next
+  state.setPlaying(next)
+  if (next) {
+    void audio.play().catch(() => store().setPlaying(false))
+  } else {
+    audio.pause()
+  }
 }
 
 export function playSongs(songs: Song[], index = 0): void {
@@ -364,11 +427,13 @@ export function initPlayer(): void {
     (playing) => {
       if (playing) {
         if (!audio.src) {
-          const state = store()
-          if (state.queue.length) void loadCurrent()
+          if (!store().isLoading) void loadCurrent()
           return
         }
-        if (audio.paused) void audio.play().catch(() => undefined)
+        if (audio.paused) {
+          desiredPlaying = true
+          void audio.play().catch(() => store().setPlaying(false))
+        }
       } else if (!audio.paused) {
         audio.pause()
       }

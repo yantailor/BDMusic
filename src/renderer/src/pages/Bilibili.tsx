@@ -4,12 +4,13 @@ import { useAppStore } from '../store'
 import { cn } from '../utils'
 
 export interface WebviewPlatform {
-  key: 'bilibili' | 'youtube'
+  key: 'bilibili' | 'douyin' | 'youtube'
   label: string
   home: string
   accent: string          // 主题强调色 (hex)
   bookmarks: Array<{ label: string; url: string }>
   networkHint: string     // 加载失败时的补充说明
+  notice?: string         // 页面顶部可关闭的提示（如站点强制登录）
   partition: string       // Electron 独立 session partition，保持各自登录态
 }
 
@@ -32,6 +33,25 @@ export const BILI_CONFIG: WebviewPlatform = {
   ],
   networkHint: '请检查网络连接后重试。登录后才能观看的内容（番剧 / 大会员）会在本机保存登录态。',
   partition: 'persist:bilibili'
+}
+
+export const DOUYIN_CONFIG: WebviewPlatform = {
+  key: 'douyin',
+  label: '抖音',
+  home: 'https://www.douyin.com',
+  accent: '#FE2C55',
+  bookmarks: [
+    { label: '推荐', url: 'https://www.douyin.com' },
+    { label: '热点', url: 'https://www.douyin.com/hot' },
+    { label: '关注', url: 'https://www.douyin.com/follow' },
+    { label: '直播', url: 'https://live.douyin.com' },
+    { label: '放映厅', url: 'https://www.douyin.com/film' }
+  ],
+  networkHint:
+    '抖音网页版多数内容需要先扫码登录，登录态会保存在本机；若页面提示需验证或内容不可用，可在浏览器中打开。',
+  notice:
+    '抖音网页版未登录时会弹出扫码登录，登录前只能浏览列表与分类，点播 / 直播要登录后才能播放。登录态存在本机；若一直不可用，可直接在浏览器中打开。',
+  partition: 'persist:douyin'
 }
 
 export const YOUTUBE_CONFIG: WebviewPlatform = {
@@ -76,6 +96,10 @@ const FAIL_REASONS: Record<number, string> = {
 
 const IGNORED_ERROR = -3 // ERR_ABORTED：导航被新的跳转打断，不算失败
 
+// React 会把未知标签（不含 “-” 的 <webview> 不算自定义元素）上的布尔属性直接丢掉，
+// 必须用字符串，allowpopups 才会真正落到 DOM，站内 target=_blank 链接才能进到主进程的窗口处理
+const ALLOW_POPUPS_ATTR = { allowpopups: 'true' } as unknown as { allowpopups: boolean }
+
 interface WebviewPageProps {
   config: WebviewPlatform
 }
@@ -91,10 +115,33 @@ export function WebviewPage({ config }: WebviewPageProps) {
   const [canBack, setCanBack] = useState(false)
   const [canForward, setCanForward] = useState(false)
   const [fail, setFail] = useState<LoadFail | null>(null)
+  // 提示条是否折叠（按站点记住，避免每次进来都挡视线）
+  const noticeKey = `bd-music:notice-dismissed:${config.key}`
+  const [noticeOpen, setNoticeOpen] = useState(() => {
+    try {
+      return localStorage.getItem(noticeKey) !== '1'
+    } catch {
+      return true
+    }
+  })
   const navigate = useAppStore((state) => state.navigate)
 
-  // 切换平台时整体重置并按新分区重新挂载
+  const dismissNotice = (): void => {
+    setNoticeOpen(false)
+    try {
+      localStorage.setItem(noticeKey, '1')
+    } catch {
+      /* noop */
+    }
+  }
+
+  // 切换平台时整体重置并按新分区重新挂载（首次挂载已经是新状态，跳过以免重复加载一次）
+  const mountedOnce = useRef(false)
   useEffect(() => {
+    if (!mountedOnce.current) {
+      mountedOnce.current = true
+      return
+    }
     setMount({ src: config.home, key: `${config.key}-${Date.now()}` })
     setUrl(config.home)
     setInputValue(config.home)
@@ -120,8 +167,9 @@ export function WebviewPage({ config }: WebviewPageProps) {
     detachRef.current = null
   }
 
-  const attach = (node: WebviewRuntime | null): void => {
+  const attach = (element: HTMLElement | null): void => {
     detach()
+    const node = element as unknown as WebviewRuntime | null
     webviewRef.current = node
     if (!node) return
 
@@ -339,6 +387,21 @@ export function WebviewPage({ config }: WebviewPageProps) {
         ))}
       </div>
 
+      {/* 站点限制提示（如抖音强制登录），可直接在本机登录或改用浏览器 */}
+      {config.notice && noticeOpen && !fail && (
+        <div className="bili-notice">
+          <span className="bili-notice-dot" style={{ background: config.accent }} />
+          <p>{config.notice}</p>
+          <button className="bili-notice-action" onClick={openInBrowser}>
+            <ExternalLink size={13} />
+            在浏览器中打开
+          </button>
+          <button className="bili-notice-close" onClick={dismissNotice} title="不再提示">
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
       {/* 内嵌网页主体 */}
       <div className="bili-webview-wrap">
         {fail ? (
@@ -374,7 +437,7 @@ export function WebviewPage({ config }: WebviewPageProps) {
             src={mount.src}
             className="bili-webview"
             partition={config.partition}
-            allowpopups={true}
+            {...ALLOW_POPUPS_ATTR}
             allowFullScreen={true}
             webpreferences="nodeIntegration=no,contextIsolation=yes,webSecurity=yes,backgroundThrottling=no"
           />

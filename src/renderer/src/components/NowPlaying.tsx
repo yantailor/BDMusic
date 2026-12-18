@@ -158,13 +158,22 @@ export default function NowPlaying() {
                 <Cover alt={song?.name || 'BD Music'} seed="bd-music" className="np-cover" iconSize={40} />
               )}
               <span className="np-disc-hole" />
+              {isLoading && (
+                <span className="np-cover-loading">
+                  <Loader2 size={26} className="spin" />
+                  <small>正在加载</small>
+                </span>
+              )}
             </div>
-            <h1 className="np-song-title">{song?.name || '选择一首歌'}</h1>
-            <div className="np-song-artists">{song ? artistsText(song) : '—'}</div>
-            {song?.album?.name && <div className="np-song-album">{song.album.name}</div>}
+            <div className="np-track-swap" key={song?.id || 'empty'}>
+              <h1 className="np-song-title">{song?.name || '选择一首歌'}</h1>
+              <div className="np-song-artists">{song ? artistsText(song) : '—'}</div>
+              {song?.album?.name && <div className="np-song-album">{song.album.name}</div>}
+            </div>
             <div className="np-tags">
               <span>多源音源</span>
               <span>自动降级</span>
+              {song?.trial && <span className="np-trial-tag">仅试听 {song.trialSeconds || 30} 秒</span>}
             </div>
           </div>
 
