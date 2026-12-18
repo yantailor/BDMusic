@@ -29,7 +29,7 @@ jobs:
         run: npm run build:mac
         env:
           # 没有 Apple 开发者证书：关闭签名自动探测，避免构建直接失败
-          CSC_IDENTITY_AUTO_DISCOVERY: false
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
