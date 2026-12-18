@@ -1,0 +1,467 @@
+import { create } from 'zustand'
+import { subscribeWithSelector } from 'zustand/middleware'
+import type { LyricLine, Song, TasteProfile } from './types'
+
+export type PageName =
+  | 'home'
+  | 'foryou'
+  | 'radio'
+  | 'search'
+  | 'daily'
+  | 'playlist'
+  | 'artist'
+  | 'album'
+  | 'likes'
+  | 'recent'
+  | 'local'
+  | 'queue'
+  | 'bilibili'
+  | 'youtube'
+
+export interface Route {
+  page: PageName
+  id?: string
+  keyword?: string
+  title?: string
+  tab?: string
+}
+
+export interface LocalPlaylist {
+  id: string
+  name: string
+  createdAt: number
+  songs: Song[]
+}
+
+export interface ArtistStat {
+  name: string
+  count: number
+}
+
+export interface SongStat {
+  name: string
+  artist: string
+  count: number
+}
+
+export interface Stats {
+  artists: Record<string, ArtistStat>
+  songs: Record<string, SongStat>
+}
+
+export type PlayMode = 'order' | 'shuffle' | 'single'
+
+export type ThemeName = 'dark' | 'skeuo'
+
+const THEME_KEY = 'bd-theme'
+
+export function readTheme(): ThemeName {
+  try {
+    return localStorage.getItem(THEME_KEY) === 'skeuo' ? 'skeuo' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
+
+export function applyTheme(theme: ThemeName): void {
+  document.documentElement.dataset.theme = theme
+  try {
+    localStorage.setItem(THEME_KEY, theme)
+  } catch {
+    /* 存储不可用时仅切换当前会话 */
+  }
+}
+
+interface AppState {
+  theme: ThemeName
+  setTheme: (theme: ThemeName) => void
+  toggleTheme: () => void
+
+  navStack: Route[]
+  navIndex: number
+  navigate: (route: Route, replace?: boolean) => void
+  back: () => void
+  forward: () => void
+
+  likes: Song[]
+  playlists: LocalPlaylist[]
+  history: Song[]
+  stats: Stats
+  hydrated: boolean
+  hydrateLibrary: (data: unknown) => void
+  toggleLike: (song: Song) => void
+  createPlaylist: (name: string) => string | null
+  renamePlaylist: (id: string, name: string) => void
+  deletePlaylist: (id: string) => void
+  addToPlaylist: (id: string, songs: Song[]) => void
+  removeFromPlaylist: (id: string, songId: string) => void
+  recordPlay: (song: Song) => void
+
+  queue: Song[]
+  currentIndex: number
+  loadToken: number
+  isPlaying: boolean
+  isLoading: boolean
+  progress: number
+  duration: number
+  volume: number
+  mode: PlayMode
+  radioActive: boolean
+  showQueue: boolean
+  showNowPlaying: boolean
+  lyrics: LyricLine[]
+  lyricsRaw: string
+  lyricLoading: boolean
+
+  setQueue: (songs: Song[], index: number) => void
+  setIndex: (index: number) => void
+  setPlaying: (value: boolean) => void
+  setLoading: (value: boolean) => void
+  setProgress: (value: number) => void
+  setDuration: (value: number) => void
+  setVolume: (value: number) => void
+  cycleMode: () => void
+  setMode: (mode: PlayMode) => void
+  setRadioActive: (value: boolean) => void
+  addToQueue: (songs: Song[], playNext?: boolean) => void
+  appendQueue: (songs: Song[]) => void
+  removeFromQueue: (index: number) => void
+  clearQueue: () => void
+  setShowQueue: (value: boolean) => void
+  setShowNowPlaying: (value: boolean) => void
+  setLyrics: (lines: LyricLine[], raw: string) => void
+  setLyricLoading: (value: boolean) => void
+
+  toast: { id: number; text: string } | null
+  showToast: (text: string) => void
+}
+const defaultRoute: Route = { page: 'home' }
+
+const initialVolume = (() => {
+  const value = Number(localStorage.getItem('bd-volume'))
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 0.75
+})()
+
+function sanitizeSong(value: any): Song | null {
+  if (!value || !value.id || !value.name) return null
+  return {
+    id: String(value.id),
+    name: String(value.name),
+    artists: Array.isArray(value.artists)
+      ? value.artists.filter((a: any) => a && a.name).map((a: any) => ({ id: a.id ? String(a.id) : undefined, name: String(a.name) }))
+      : [],
+    album: {
+      id: value.album?.id ? String(value.album.id) : undefined,
+      name: value.album?.name ? String(value.album.name) : '未知专辑',
+      picUrl: value.album?.picUrl || value.picUrl
+    },
+    duration: Number(value.duration) || 0,
+    picUrl: value.picUrl || value.album?.picUrl,
+    source: value.source || 'netease',
+    fee: value.fee
+  }
+}
+
+function sanitizeSongs(value: unknown): Song[] {
+  if (!Array.isArray(value)) return []
+  return value.map(sanitizeSong).filter(Boolean) as Song[]
+}
+
+export const useAppStore = create<AppState>()(
+  subscribeWithSelector((set, get) => ({
+    navStack: [defaultRoute],
+    navIndex: 0,
+    navigate: (route, replace = false) => {
+      const state = get()
+      if (replace) {
+        const stack = [...state.navStack]
+        stack[state.navIndex] = route
+        set({ navStack: stack })
+        return
+      }
+      const current = state.navStack[state.navIndex]
+      if (
+        current.page === route.page &&
+        current.id === route.id &&
+        current.keyword === route.keyword &&
+        current.tab === route.tab
+      ) {
+        return
+      }
+      const stack = [...state.navStack.slice(0, state.navIndex + 1), route]
+      set({ navStack: stack, navIndex: stack.length - 1 })
+    },
+    back: () => {
+      const { navIndex } = get()
+      if (navIndex > 0) set({ navIndex: navIndex - 1 })
+    },
+    forward: () => {
+      const { navIndex, navStack } = get()
+      if (navIndex < navStack.length - 1) set({ navIndex: navIndex + 1 })
+    },
+
+    theme: readTheme(),
+    setTheme: (theme) => {
+      applyTheme(theme)
+      set({ theme })
+    },
+    toggleTheme: () => {
+      const next: ThemeName = get().theme === 'skeuo' ? 'dark' : 'skeuo'
+      applyTheme(next)
+      set({ theme: next })
+    },
+
+    likes: [],
+    playlists: [],
+    history: [],
+    stats: { artists: {}, songs: {} },
+    hydrated: false,
+    hydrateLibrary: (data) => {
+      const raw = (data || {}) as any
+      const storedTheme: ThemeName | null = raw.theme === 'skeuo' ? 'skeuo' : raw.theme === 'dark' ? 'dark' : null
+      if (storedTheme) applyTheme(storedTheme)
+      const playlists: LocalPlaylist[] = Array.isArray(raw.playlists)
+        ? raw.playlists
+            .filter((item: any) => item && item.id && item.name)
+            .map((item: any) => ({
+              id: String(item.id),
+              name: String(item.name),
+              createdAt: Number(item.createdAt) || Date.now(),
+              songs: sanitizeSongs(item.songs)
+            }))
+        : []
+      set({
+        likes: sanitizeSongs(raw.likes),
+        playlists,
+        history: sanitizeSongs(raw.history).slice(0, 200),
+        stats: {
+          artists: raw.stats?.artists && typeof raw.stats.artists === 'object' ? raw.stats.artists : {},
+          songs: raw.stats?.songs && typeof raw.stats.songs === 'object' ? raw.stats.songs : {}
+        },
+        theme: storedTheme || get().theme,
+        hydrated: true
+      })
+    },
+    toggleLike: (song) => {
+      const { likes } = get()
+      const exists = likes.some((item) => item.id === song.id)
+      set({ likes: exists ? likes.filter((item) => item.id !== song.id) : [song, ...likes].slice(0, 1000) })
+    },
+    createPlaylist: (name) => {
+      const trimmed = name.trim()
+      if (!trimmed) return null
+      const id = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const playlist: LocalPlaylist = { id, name: trimmed.slice(0, 40), createdAt: Date.now(), songs: [] }
+      set({ playlists: [playlist, ...get().playlists] })
+      return id
+    },
+    renamePlaylist: (id, name) => {
+      const trimmed = name.trim()
+      if (!trimmed) return
+      set({
+        playlists: get().playlists.map((item) => (item.id === id ? { ...item, name: trimmed.slice(0, 40) } : item))
+      })
+    },
+    deletePlaylist: (id) => set({ playlists: get().playlists.filter((item) => item.id !== id) }),
+    addToPlaylist: (id, songs) => {
+      const target = get().playlists.find((item) => item.id === id)
+      if (!target) return
+      const ids = new Set(target.songs.map((song) => song.id))
+      const added = songs.filter((song) => !ids.has(song.id))
+      if (!added.length) {
+        get().showToast('这些歌曲已经在歌单里了')
+        return
+      }
+      set({
+        playlists: get().playlists.map((item) =>
+          item.id === id ? { ...item, songs: [...item.songs, ...added] } : item
+        )
+      })
+      get().showToast(`已添加 ${added.length} 首到「${target.name}」`)
+    },
+    removeFromPlaylist: (id, songId) =>
+      set({
+        playlists: get().playlists.map((item) =>
+          item.id === id ? { ...item, songs: item.songs.filter((song) => song.id !== songId) } : item
+        )
+      }),
+    recordPlay: (song) => {
+      const state = get()
+      const history = [song, ...state.history.filter((item) => item.id !== song.id)].slice(0, 200)
+      const artists = { ...state.stats.artists }
+      for (const artist of song.artists) {
+        if (!artist.name) continue
+        const key = artist.name
+        artists[key] = { name: key, count: (artists[key]?.count || 0) + 1 }
+      }
+      const songs = {
+        ...state.stats.songs,
+        [song.id]: {
+          name: song.name,
+          artist: song.artists.map((a) => a.name).join(' / '),
+          count: (state.stats.songs[song.id]?.count || 0) + 1
+        }
+      }
+      set({ history, stats: { artists, songs } })
+    },
+
+    queue: [],
+    currentIndex: -1,
+    loadToken: 0,
+    isPlaying: false,
+    isLoading: false,
+    progress: 0,
+    duration: 0,
+    volume: initialVolume,
+    mode: (localStorage.getItem('bd-mode') as PlayMode) || 'order',
+    radioActive: false,
+    showQueue: false,
+    showNowPlaying: false,
+    lyrics: [],
+    lyricsRaw: '',
+    lyricLoading: false,
+
+    setQueue: (songs, index) => {
+      if (!songs.length) return
+      const safeIndex = Math.max(0, Math.min(index, songs.length - 1))
+      set((state) => ({
+        queue: songs,
+        currentIndex: safeIndex,
+        loadToken: state.loadToken + 1,
+        progress: 0,
+        duration: 0,
+        lyrics: [],
+        lyricsRaw: ''
+      }))
+    },
+    setIndex: (index) => {
+      const { queue } = get()
+      if (index < 0 || index >= queue.length) return
+      set((state) => ({
+        currentIndex: index,
+        loadToken: state.loadToken + 1,
+        progress: 0,
+        duration: 0,
+        lyrics: [],
+        lyricsRaw: ''
+      }))
+    },
+    setPlaying: (value) => set({ isPlaying: value }),
+    setLoading: (value) => set({ isLoading: value }),
+    setProgress: (value) => set({ progress: value }),
+    setDuration: (value) => set({ duration: value }),
+    setVolume: (value) => {
+      const clamped = Math.max(0, Math.min(1, value))
+      localStorage.setItem('bd-volume', String(clamped))
+      set({ volume: clamped })
+    },
+    cycleMode: () => {
+      const order: PlayMode[] = ['order', 'shuffle', 'single']
+      const next = order[(order.indexOf(get().mode) + 1) % order.length]
+      localStorage.setItem('bd-mode', next)
+      set({ mode: next })
+      get().showToast(next === 'order' ? '顺序播放' : next === 'shuffle' ? '随机播放' : '单曲循环')
+    },
+    setMode: (mode) => {
+      if (get().mode === mode) return
+      localStorage.setItem('bd-mode', mode)
+      set({ mode })
+      get().showToast(mode === 'order' ? '顺序播放' : mode === 'shuffle' ? '随机播放' : '单曲循环')
+    },
+    setRadioActive: (value) => set({ radioActive: value }),
+    addToQueue: (songs, playNext = false) => {
+      const state = get()
+      if (!songs.length) return
+      if (!state.queue.length) {
+        state.setQueue(songs, 0)
+        state.setPlaying(true)
+        return
+      }
+      const existing = new Set(state.queue.map((song) => song.id))
+      const fresh = songs.filter((song) => !existing.has(song.id))
+      if (!fresh.length) {
+        state.showToast('歌曲已在播放队列中')
+        return
+      }
+      if (playNext) {
+        const insertAt = state.currentIndex + 1
+        const queue = [...state.queue.slice(0, insertAt), ...fresh, ...state.queue.slice(insertAt)]
+        set({ queue })
+      } else {
+        set({ queue: [...state.queue, ...fresh] })
+      }
+      state.showToast(playNext ? '已设为下一首播放' : `已添加 ${fresh.length} 首到播放队列`)
+    },
+    appendQueue: (songs) => {
+      const state = get()
+      const existing = new Set(state.queue.map((song) => song.id))
+      const fresh = songs.filter((song) => !existing.has(song.id))
+      if (fresh.length) set({ queue: [...state.queue, ...fresh] })
+    },
+    removeFromQueue: (index) => {
+      const state = get()
+      if (index < 0 || index >= state.queue.length) return
+      const queue = state.queue.filter((_, i) => i !== index)
+      if (!queue.length) {
+        set({ queue: [], currentIndex: -1, isPlaying: false, progress: 0, duration: 0 })
+        return
+      }
+      let currentIndex = state.currentIndex
+      if (index < state.currentIndex) currentIndex -= 1
+      else if (index === state.currentIndex) currentIndex = Math.min(index, queue.length - 1)
+      set({ queue, currentIndex })
+      if (index === state.currentIndex) {
+        set((s) => ({ loadToken: s.loadToken + 1 }))
+      }
+    },
+    clearQueue: () => set({ queue: [], currentIndex: -1, isPlaying: false, progress: 0, duration: 0, radioActive: false }),
+    setShowQueue: (value) => set({ showQueue: value }),
+    setShowNowPlaying: (value) => set({ showNowPlaying: value }),
+    setLyrics: (lines, raw) => set({ lyrics: lines, lyricsRaw: raw }),
+    setLyricLoading: (value) => set({ lyricLoading: value }),
+
+    toast: null,
+    showToast: (text) => {
+      const id = Date.now() + Math.random()
+      set({ toast: { id, text } })
+      setTimeout(() => {
+        if (get().toast?.id === id) set({ toast: null })
+      }, 2600)
+    }
+  }))
+)
+
+export function getCurrentSong(state: AppState): Song | null {
+  return state.queue[state.currentIndex] || null
+}
+
+export function buildTasteProfile(state: AppState): TasteProfile {
+  const scores = new Map<string, number>()
+  const add = (name: string, score: number): void => {
+    if (!name) return
+    scores.set(name, (scores.get(name) || 0) + score)
+  }
+  for (const stat of Object.values(state.stats.artists)) add(stat.name, stat.count * 2)
+  for (const song of state.likes) for (const artist of song.artists) add(artist.name, 8)
+  for (const song of state.history.slice(0, 50)) for (const artist of song.artists) add(artist.name, 1.5)
+
+  const seeds = [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([name]) => name)
+
+  const excludeIds = [
+    ...new Set([
+      ...state.likes.map((song) => song.id),
+      ...state.history.slice(0, 40).map((song) => song.id),
+      ...state.queue.map((song) => song.id)
+    ])
+  ]
+
+  return {
+    seeds,
+    excludeIds,
+    likedIds: state.likes.map((song) => song.id),
+    recentIds: state.history.slice(0, 40).map((song) => song.id)
+  }
+}

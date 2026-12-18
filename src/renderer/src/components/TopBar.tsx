@@ -1,0 +1,133 @@
+import { ChevronLeft, ChevronRight, Gem, Minus, Moon, Search, Square, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { useAppStore } from '../store'
+import { cn } from '../utils'
+
+export default function TopBar() {
+  const navStack = useAppStore((state) => state.navStack)
+  const navIndex = useAppStore((state) => state.navIndex)
+  const back = useAppStore((state) => state.back)
+  const forward = useAppStore((state) => state.forward)
+  const navigate = useAppStore((state) => state.navigate)
+  const theme = useAppStore((state) => state.theme)
+  const setTheme = useAppStore((state) => state.setTheme)
+  const [keyword, setKeyword] = useState('')
+  const [maximized, setMaximized] = useState(false)
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  const route = navStack[navIndex]
+  const searchKeyword = route.page === 'search' ? route.keyword || '' : ''
+
+  useEffect(() => {
+    setKeyword(searchKeyword)
+  }, [searchKeyword])
+
+  useEffect(() => {
+    if (typeof window.bdMusic?.isMaximized === 'function') {
+      void window.bdMusic.isMaximized().then(setMaximized)
+    }
+    if (typeof window.bdMusic?.onMaximized === 'function') {
+      return window.bdMusic.onMaximized(setMaximized)
+    }
+    return undefined
+  }, [])
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        inputRef.current?.focus()
+        inputRef.current?.select()
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
+
+  const submit = (): void => {
+    const value = keyword.trim()
+    if (!value) {
+      inputRef.current?.focus()
+      return
+    }
+    navigate({ page: 'search', keyword: value })
+  }
+
+  return (
+    <header className="topbar">
+      <div className="topbar-left">
+        <button
+          className="nav-arrow"
+          disabled={navIndex <= 0}
+          onClick={back}
+          aria-label="后退"
+        >
+          <ChevronLeft size={19} />
+        </button>
+        <button
+          className="nav-arrow"
+          disabled={navIndex >= navStack.length - 1}
+          onClick={forward}
+          aria-label="前进"
+        >
+          <ChevronRight size={19} />
+        </button>
+        <div className="searchbox">
+          <Search size={16} className="searchbox-icon" />
+          <input
+            ref={inputRef}
+            value={keyword}
+            placeholder="搜索歌曲、歌手、专辑"
+            onChange={(event) => setKeyword(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') submit()
+            }}
+          />
+          <kbd>Ctrl K</kbd>
+        </div>
+      </div>
+
+      <div className="topbar-right">
+        <div className="theme-switch" role="group" aria-label="界面主题">
+          <button
+            className={cn('theme-option', theme === 'dark' && 'is-active')}
+            onClick={() => setTheme('dark')}
+            title="QQ 音乐风格 · 深色主题"
+            aria-pressed={theme === 'dark'}
+          >
+            <Moon size={13} />
+            <span>深色</span>
+          </button>
+          <button
+            className={cn('theme-option', theme === 'skeuo' && 'is-active')}
+            onClick={() => setTheme('skeuo')}
+            title="Apple Music 风格 · 拟物主题"
+            aria-pressed={theme === 'skeuo'}
+          >
+            <Gem size={13} />
+            <span>拟物</span>
+          </button>
+        </div>
+        <span className="source-chip">
+          <span className="dot" />
+          多源音源
+        </span>
+        <div className="win-controls">
+          <button className="win-btn" aria-label="最小化" onClick={() => void window.bdMusic.minimize()}>
+            <Minus size={15} />
+          </button>
+          <button
+            className="win-btn"
+            aria-label={maximized ? '还原' : '最大化'}
+            onClick={() => void window.bdMusic.toggleMaximize()}
+          >
+            <Square size={12} />
+          </button>
+          <button className="win-btn close" aria-label="关闭" onClick={() => void window.bdMusic.closeWindow()}>
+            <X size={15} />
+          </button>
+        </div>
+      </div>
+    </header>
+  )
+}

@@ -1,0 +1,75 @@
+appId: com.bdmusic.desktop
+productName: BD Music
+copyright: Copyright © 2026 BD Music
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+asar: true
+compression: normal
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+electronLanguages:
+  - zh-CN
+  - en-US
+
+# ================ Windows ================
+win:
+  icon: build/icon.ico
+  artifactName: BD-Music-${version}-${arch}.${ext}
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+portable:
+  artifactName: BDMusic-${version}-Win64.exe
+  requestExecutionLevel: user
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: BD Music
+  artifactName: BD-Music-Setup-${version}.exe
+
+# ================ macOS ================
+mac:
+  icon: build/icon.icns
+  artifactName: BD-Music-${version}-mac-${arch}.${ext}
+  category: public.app-category.music
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  # 未签名时也能运行（第一次右键-打开），签名后可移除
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+dmg:
+  title: BD Music ${version}
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+  window:
+    width: 540
+    height: 380

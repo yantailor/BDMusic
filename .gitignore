@@ -1,0 +1,43 @@
+node_modules/
+out/
+release/
+dist/
+*.log
+.apitest.mjs
+smoke.png
+
+# 打包 / 构建产物
+*.dmg
+*.zip
+*.exe
+*.blockmap
+*.asar
+build/Release/
+.tmp-*
+*.psd
+
+# 依赖与缓存
+.npm/
+.pnpm-store/
+.yarn/cache/
+.eslintcache
+.vite/
+node_modules/.cache/
+
+# 环境变量与本地配置
+.env
+.env.*
+!.env.example
+*.local
+
+# 编辑器 / 系统
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 测试与临时文件
+coverage/
+*.tsbuildinfo
