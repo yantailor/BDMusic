@@ -9,8 +9,9 @@ on:
 
 jobs:
   build-mac:
-    # macOS 运行器上才能产出 dmg
-    runs-on: macos-latest
+    # Intel 池排队更短；arm64 池容量不足会排队 15 分钟后被取消。
+    # Intel 机器上用 electron-builder 交叉打包，x64 + arm64 两个 dmg 都能出。
+    runs-on: macos-15-intel
 
     steps:
       - name: Checkout
