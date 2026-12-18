@@ -19,10 +19,6 @@ export interface Song {
   source: string
   fee?: number
   available?: boolean
-  /** 原平台（网易云）只提供试听片段，列表里给出提示 */
-  trial?: boolean
-  /** 试听片段时长（秒） */
-  trialSeconds?: number
 }
 
 export interface PlaylistSummary {
@@ -88,7 +84,40 @@ export interface SearchResult {
   artists: ArtistInfo[]
   albums: AlbumSummary[]
   playlists: PlaylistSummary[]
+  /** 接口返回的真实总数，用于顶部统计与分页 */
+  songsTotal: number
+  artistsTotal: number
+  albumsTotal: number
+  playlistsTotal: number
   source: string
+}
+
+/** 搜索单曲分页 */
+export interface SearchSongsPage {
+  songs: Song[]
+  total: number
+  hasMore: boolean
+}
+
+/** 搜索歌手分页 */
+export interface SearchArtistsPage {
+  artists: ArtistInfo[]
+  total: number
+  hasMore: boolean
+}
+
+/** 搜索专辑分页 */
+export interface SearchAlbumsPage {
+  albums: AlbumSummary[]
+  total: number
+  hasMore: boolean
+}
+
+/** 搜索歌单分页 */
+export interface SearchPlaylistsPage {
+  playlists: PlaylistSummary[]
+  total: number
+  hasMore: boolean
 }
 
 export interface PlaylistDetail extends PlaylistSummary {
@@ -136,6 +165,10 @@ export interface PlayUrlCandidate {
   url: string
   source: string
   label: string
+  /** 这个候选是否为试听片段（按探测到的音频大小判断） */
+  trial?: boolean
+  /** 试听片段秒数 */
+  trialSeconds?: number
 }
 
 export interface ResolvePlayResult {
@@ -147,6 +180,24 @@ export interface ResolvePlayResult {
   trialSeconds?: number
   /** 实际优先使用的音源，如 netease / migu */
   resolvedSource?: string
+}
+
+/** 单个音源的最近一次探测结果，用于「多源资源」面板 */
+export interface SourceStatus {
+  /** 内部标识，如 meting:qijieya */
+  source: string
+  /** 面向用户的中文名 */
+  label: string
+  /** 是否取到了可播放音频 */
+  ok: boolean
+  /** true=整曲 false=试听片段 null=无法判定 */
+  full: boolean | null
+  /** 试听片段秒数 */
+  seconds?: number
+  /** 本次探测耗时（毫秒） */
+  ms: number
+  /** 不可用时的原因说明 */
+  note?: string
 }
 
 export interface TasteProfile {

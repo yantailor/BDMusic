@@ -9,8 +9,13 @@ import type {
   PlaylistDetail,
   RecommendResult,
   ResolvePlayResult,
+  SearchAlbumsPage,
+  SearchArtistsPage,
+  SearchPlaylistsPage,
   SearchResult,
+  SearchSongsPage,
   Song,
+  SourceStatus,
   TasteProfile
 } from '../main/music/types'
 
@@ -18,19 +23,25 @@ const api = {
   platform: process.platform,
   getHome: (profile: TasteProfile | null): Promise<HomeData> => ipcRenderer.invoke('music:home', profile),
   search: (keyword: string): Promise<SearchResult> => ipcRenderer.invoke('music:search', keyword),
+  searchSongs: (keyword: string, offset: number, limit: number): Promise<SearchSongsPage> =>
+    ipcRenderer.invoke('music:search-songs', keyword, offset, limit),
+  searchArtists: (keyword: string, offset: number, limit: number): Promise<SearchArtistsPage> =>
+    ipcRenderer.invoke('music:search-artists', keyword, offset, limit),
+  searchAlbums: (keyword: string, offset: number, limit: number): Promise<SearchAlbumsPage> =>
+    ipcRenderer.invoke('music:search-albums', keyword, offset, limit),
+  searchPlaylists: (keyword: string, offset: number, limit: number): Promise<SearchPlaylistsPage> =>
+    ipcRenderer.invoke('music:search-playlists', keyword, offset, limit),
   getRecommend: (profile: TasteProfile | null, page: number): Promise<RecommendResult> =>
     ipcRenderer.invoke('music:recommend', profile, page),
   getRadio: (profile: TasteProfile | null): Promise<RecommendResult> => ipcRenderer.invoke('music:radio', profile),
   getDaily: (profile: TasteProfile | null): Promise<Song[]> => ipcRenderer.invoke('music:daily', profile),
   resolvePlay: (song: Song): Promise<ResolvePlayResult> => ipcRenderer.invoke('music:resolve', song),
+  checkSources: (song: Song, force?: boolean): Promise<SourceStatus[]> =>
+    ipcRenderer.invoke('music:sources', song, Boolean(force)),
   getLyric: (song: Song): Promise<LyricPayload> => ipcRenderer.invoke('music:lyric', song),
   getArtist: (id: string): Promise<ArtistPageData> => ipcRenderer.invoke('music:artist', id),
-  getArtistSongs: (
-    id: string,
-    offset: number,
-    limit: number,
-    markTrial: boolean
-  ): Promise<ArtistSongsPage> => ipcRenderer.invoke('music:artist-songs', id, offset, limit, markTrial),
+  getArtistSongs: (id: string, offset: number, limit: number): Promise<ArtistSongsPage> =>
+    ipcRenderer.invoke('music:artist-songs', id, offset, limit),
   getAlbum: (id: string): Promise<AlbumPageData> => ipcRenderer.invoke('music:album', id),
   getPlaylist: (id: string): Promise<PlaylistDetail | null> => ipcRenderer.invoke('music:playlist', id),
   getLibrary: (): Promise<unknown> => ipcRenderer.invoke('library:get'),

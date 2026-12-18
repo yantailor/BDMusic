@@ -56,16 +56,17 @@ function PersistLibrary() {
   const history = useAppStore((state) => state.history)
   const stats = useAppStore((state) => state.stats)
   const theme = useAppStore((state) => state.theme)
+  const username = useAppStore((state) => state.username)
 
   useEffect(() => {
     if (!hydrated) return
     const timer = setTimeout(() => {
       void window.bdMusic
-        .saveLibrary({ version: 1, likes, playlists, history, stats, theme })
+        .saveLibrary({ version: 1, likes, playlists, history, stats, theme, username })
         .catch(() => undefined)
     }, 500)
     return () => clearTimeout(timer)
-  }, [hydrated, likes, playlists, history, stats, theme])
+  }, [hydrated, likes, playlists, history, stats, theme, username])
 
   return null
 }
@@ -179,6 +180,7 @@ export default function App() {
         <span className="splash-logo">
           <img src={logo} alt="BD Music" />
         </span>
+        <p className="splash-tagline">Powered By 奶娃</p>
         <h1>BD Music</h1>
         <p>正在加载你的音乐世界…</p>
       </div>

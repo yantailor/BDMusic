@@ -41,3 +41,8 @@ desktop.ini
 # 测试与临时文件
 coverage/
 *.tsbuildinfo
+
+# 运行时数据 / 本地缓存（体积大，不入库）
+cache/
+.trae/
+.trae-monitor/

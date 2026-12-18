@@ -140,18 +140,32 @@ function createWindow(): void {
 function registerIpc(): void {
   ipcMain.handle('music:home', (_event, profile: TasteProfile | null) => service.getHome(profile))
   ipcMain.handle('music:search', (_event, keyword: string) => service.searchAll(keyword))
+  ipcMain.handle('music:search-songs', (_event, keyword: string, offset: number, limit: number) =>
+    service.searchSongsPage(keyword, offset, limit)
+  )
+  ipcMain.handle('music:search-artists', (_event, keyword: string, offset: number, limit: number) =>
+    service.searchArtistsPage(keyword, offset, limit)
+  )
+  ipcMain.handle('music:search-albums', (_event, keyword: string, offset: number, limit: number) =>
+    service.searchAlbumsPage(keyword, offset, limit)
+  )
+  ipcMain.handle('music:search-playlists', (_event, keyword: string, offset: number, limit: number) =>
+    service.searchPlaylistsPage(keyword, offset, limit)
+  )
   ipcMain.handle('music:recommend', (_event, profile: TasteProfile | null, page: number) =>
     service.getRecommend(profile, page, 30)
   )
   ipcMain.handle('music:radio', (_event, profile: TasteProfile | null) => service.getRadio(profile))
   ipcMain.handle('music:daily', (_event, profile: TasteProfile | null) => service.getDaily(profile))
   ipcMain.handle('music:resolve', (_event, song: Song) => service.resolvePlay(song))
+  ipcMain.handle('music:sources', (_event, song: Song, force?: boolean) =>
+    service.checkSources(song, Boolean(force))
+  )
   ipcMain.handle('music:lyric', (_event, song: Song) => service.getLyricForSong(song))
   ipcMain.handle('music:artist', (_event, id: string) => service.getArtistPage(id))
   ipcMain.handle(
     'music:artist-songs',
-    (_event, id: string, offset: number, limit: number, markTrial: boolean) =>
-      service.getArtistSongsPage(id, offset, limit, markTrial)
+    (_event, id: string, offset: number, limit: number) => service.getArtistSongsPage(id, offset, limit)
   )
   ipcMain.handle('music:album', (_event, id: string) => service.getAlbumPage(id))
   ipcMain.handle('music:playlist', (_event, id: string) => service.getPlaylistPage(id))

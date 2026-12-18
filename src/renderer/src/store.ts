@@ -85,6 +85,9 @@ interface AppState {
   back: () => void
   forward: () => void
 
+  username: string
+  setUsername: (name: string) => void
+
   likes: Song[]
   playlists: LocalPlaylist[]
   history: Song[]
@@ -106,6 +109,8 @@ interface AppState {
   isLoading: boolean
   progress: number
   duration: number
+  trialSeconds: number
+  playSource: { source: string; label: string } | null
   volume: number
   mode: PlayMode
   radioActive: boolean
@@ -121,6 +126,8 @@ interface AppState {
   setLoading: (value: boolean) => void
   setProgress: (value: number) => void
   setDuration: (value: number) => void
+  setTrialSeconds: (value: number) => void
+  setPlaySource: (value: { source: string; label: string } | null) => void
   setVolume: (value: number) => void
   cycleMode: () => void
   setMode: (mode: PlayMode) => void
@@ -138,6 +145,15 @@ interface AppState {
   showToast: (text: string) => void
 }
 const defaultRoute: Route = { page: 'home' }
+
+/** 昵称未设置时展示的默认名字 */
+export const DEFAULT_USERNAME = '本地用户'
+export const USERNAME_MAX = 16
+
+export function sanitizeUsername(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  return value.replace(/\s+/g, ' ').trim().slice(0, USERNAME_MAX)
+}
 
 const initialVolume = (() => {
   const value = Number(localStorage.getItem('bd-volume'))
@@ -160,9 +176,7 @@ function sanitizeSong(value: any): Song | null {
     duration: Number(value.duration) || 0,
     picUrl: value.picUrl || value.album?.picUrl,
     source: value.source || 'netease',
-    fee: value.fee,
-    trial: Boolean(value.trial),
-    trialSeconds: value.trialSeconds ? Number(value.trialSeconds) : undefined
+    fee: value.fee
   }
 }
 
@@ -215,6 +229,14 @@ export const useAppStore = create<AppState>()(
       set({ theme: next })
     },
 
+    username: '',
+    setUsername: (name) => {
+      const next = sanitizeUsername(name)
+      if (get().username === next) return
+      set({ username: next })
+      get().showToast(next ? `昵称已改为「${next}」` : `昵称已恢复为「${DEFAULT_USERNAME}」`)
+    },
+
     likes: [],
     playlists: [],
     history: [],
@@ -235,6 +257,7 @@ export const useAppStore = create<AppState>()(
             }))
         : []
       set({
+        username: sanitizeUsername(raw.username),
         likes: sanitizeSongs(raw.likes),
         playlists,
         history: sanitizeSongs(raw.history).slice(0, 200),
@@ -316,6 +339,9 @@ export const useAppStore = create<AppState>()(
     isLoading: false,
     progress: 0,
     duration: 0,
+    /** 当前实际播放的音频是试听片段时，记录其秒数；0 表示整曲 */
+    trialSeconds: 0,
+    playSource: null,
     volume: initialVolume,
     mode: (localStorage.getItem('bd-mode') as PlayMode) || 'order',
     radioActive: false,
@@ -354,6 +380,8 @@ export const useAppStore = create<AppState>()(
     setLoading: (value) => set({ isLoading: value }),
     setProgress: (value) => set({ progress: value }),
     setDuration: (value) => set({ duration: value }),
+    setTrialSeconds: (value) => set({ trialSeconds: value > 0 ? Math.round(value) : 0 }),
+    setPlaySource: (value) => set({ playSource: value }),
     setVolume: (value) => {
       const clamped = Math.max(0, Math.min(1, value))
       localStorage.setItem('bd-volume', String(clamped))

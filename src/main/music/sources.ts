@@ -1,6 +1,6 @@
 import { probeAudio, request } from './http'
 import { buildDirectCandidate, buildMetingCandidates } from './meting'
-import type { PlayUrlCandidate, Song } from './types'
+import type { PlayUrlCandidate, Song, SourceStatus } from './types'
 
 /** 网易云试听片段的 CDN 路径特征（jd-musicrep-ts 即 30/45 秒试听） */
 const TRIAL_URL_HINTS = [/jd-musicrep-ts/i, /\/trial\//i, /[/_]preview[/_]/i]
@@ -68,10 +68,24 @@ export function buildNeteaseCandidates(song: Song): PlayUrlCandidate[] {
 export async function probeNeteaseCandidate(song: Song, index: number): Promise<ResolvedAudio | null> {
   const candidate = buildNeteaseCandidates(song)[index]
   if (!candidate) return null
+  const started = Date.now()
   const result = await probeCandidate(candidate, index, song.duration || 0).catch(() => null)
-  if (!result) return null
-  const { order: _order, ...rest } = result
-  return rest
+  let item: ResolvedAudio | null = null
+  if (result) {
+    const { order: _order, ...rest } = result
+    item = rest
+  }
+  rememberStatus(
+    song,
+    toSourceStatus(
+      candidate.source,
+      SOURCE_LABELS[candidate.source] || '网易云镜像',
+      item,
+      Date.now() - started,
+      '未取到可用音频'
+    )
+  )
+  return item
 }
 
 /** 探测网易云官方直链 + 各 Meting 镜像，返回按优先级排序的可用候选 */
@@ -164,10 +178,12 @@ async function miguPlayUrl(track: MiguTrack): Promise<string | null> {
 
 /** 咪咕音乐兜底：按歌名+歌手严格匹配，再换取整曲地址 */
 export async function resolveMiguAudio(song: Song): Promise<ResolvedAudio[]> {
+  const started = Date.now()
   let tracks: MiguTrack[] = []
   try {
     tracks = await searchMigu(song)
   } catch {
+    rememberStatus(song, toSourceStatus('migu', SOURCE_LABELS.migu, null, Date.now() - started, '搜索失败'))
     return []
   }
   const matched = tracks.filter((track) => miguMatches(song, track)).slice(0, 2)
@@ -177,9 +193,24 @@ export async function resolveMiguAudio(song: Song): Promise<ResolvedAudio[]> {
     const probed = await probeCandidate({ url, source: 'migu', label: '咪咕音乐·整曲' }, 20, song.duration || 0)
     if (probed) {
       const { order: _order, ...rest } = probed
+      // 列表没带时长时，用咪咕文件地址里的码率反推实际长度，识别试听片段
+      if (rest.full === null && rest.bytes > 0) {
+        const bitrate = Number(/MP3_(\d+)_/i.exec(url)?.[1]) || 128
+        const seconds = (rest.bytes * 8) / (bitrate * 1000)
+        rest.full = seconds >= 60
+        if (!rest.full) rest.seconds = Math.round(seconds)
+      }
+      rememberStatus(
+        song,
+        toSourceStatus('migu', SOURCE_LABELS.migu, rest, Date.now() - started, '')
+      )
       return [rest]
     }
   }
+  rememberStatus(
+    song,
+    toSourceStatus('migu', SOURCE_LABELS.migu, null, Date.now() - started, '未匹配到可播版本')
+  )
   return []
 }
 
@@ -188,13 +219,20 @@ export async function resolveMiguAudio(song: Song): Promise<ResolvedAudio[]> {
  * 对 VIP 曲目也能拿到 320k 整曲，作为 Meting 之外的第二个网易云来源。
  */
 export async function resolveGdStudioAudio(song: Song): Promise<ResolvedAudio | null> {
+  const started = Date.now()
   const url =
     'https://music-api.gdstudio.xyz/api.php?types=url' +
     `&source=netease&id=${encodeURIComponent(song.id)}&br=320`
   try {
     const data = await request<any>(url, { timeout: 6500, retries: 0 })
     const audioUrl = typeof data?.url === 'string' ? data.url : ''
-    if (!audioUrl) return null
+    if (!audioUrl) {
+      rememberStatus(
+        song,
+        toSourceStatus('netease:gdstudio', SOURCE_LABELS['netease:gdstudio'], null, Date.now() - started, '该曲目无权提供')
+      )
+      return null
+    }
     const bytes = Number(data?.size) || 0
     const bitrate = Number(data?.br) || 0
     let cls = classify(bytes, song.duration || 0, audioUrl)
@@ -203,12 +241,110 @@ export async function resolveGdStudioAudio(song: Song): Promise<ResolvedAudio | 
       const seconds = (bytes * 8) / bitrate
       cls = seconds >= 60 ? { full: true } : { full: false, seconds: Math.round(seconds) }
     }
-    return {
+    const item: ResolvedAudio = {
       candidate: { url: audioUrl, source: 'netease:gdstudio', label: '网易云·镜像源' },
       bytes,
       ...cls
     }
+    rememberStatus(
+      song,
+      toSourceStatus('netease:gdstudio', SOURCE_LABELS['netease:gdstudio'], item, Date.now() - started, '')
+    )
+    return item
   } catch {
+    rememberStatus(
+      song,
+      toSourceStatus('netease:gdstudio', SOURCE_LABELS['netease:gdstudio'], null, Date.now() - started, '接口无响应')
+    )
     return null
   }
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  'meting:qijieya': 'Meting 镜像 · 主源',
+  'meting:injahow': 'Meting 镜像 · 备源',
+  'netease:outer': '网易云官方直链',
+  'netease:gdstudio': 'GD Studio 镜像',
+  migu: '咪咕音乐'
+}
+
+const SOURCE_ORDER = ['meting:qijieya', 'meting:injahow', 'netease:outer', 'netease:gdstudio', 'migu']
+
+/** 播放时顺手记下各源的真实探测结果，供「多源资源」面板直接展示 */
+const recentStatuses = new Map<string, { at: number; status: SourceStatus }>()
+
+function rememberStatus(song: Song, status: SourceStatus): void {
+  if (!song.id) return
+  recentStatuses.set(`${song.id}:${status.source}`, { at: Date.now(), status })
+}
+
+export function getRecentSourceStatuses(songId: string, maxAge = 2 * 60 * 1000): SourceStatus[] {
+  const now = Date.now()
+  const list: SourceStatus[] = []
+  for (const [key, entry] of recentStatuses) {
+    if (!key.startsWith(`${songId}:`)) continue
+    if (now - entry.at > maxAge) continue
+    list.push(entry.status)
+  }
+  return list.sort((a, b) => SOURCE_ORDER.indexOf(a.source) - SOURCE_ORDER.indexOf(b.source))
+}
+
+function toSourceStatus(
+  source: string,
+  label: string,
+  item: ResolvedAudio | null,
+  ms: number,
+  note: string
+): SourceStatus {
+  if (!item) return { source, label, ok: false, full: null, ms, note }
+  return {
+    source,
+    label,
+    ok: true,
+    full: item.full,
+    seconds: item.seconds,
+    ms
+  }
+}
+
+/** 逐个探测当前歌曲在各音源的状态，用于「多源资源」面板 */
+export async function checkAllSources(song: Song): Promise<SourceStatus[]> {
+  const candidates = buildNeteaseCandidates(song)
+  const tasks: Array<Promise<SourceStatus>> = candidates.map((candidate, index) =>
+    (async () => {
+      const started = Date.now()
+      const item = await probeNeteaseCandidate(song, index).catch(() => null)
+      return toSourceStatus(
+        candidate.source,
+        SOURCE_LABELS[candidate.source] || '网易云镜像',
+        item,
+        Date.now() - started,
+        '未取到可用音频'
+      )
+    })()
+  )
+
+  tasks.push(
+    (async () => {
+      const started = Date.now()
+      const item = await resolveGdStudioAudio(song).catch(() => null)
+      return toSourceStatus(
+        'netease:gdstudio',
+        SOURCE_LABELS['netease:gdstudio'],
+        item,
+        Date.now() - started,
+        '该曲目无权提供'
+      )
+    })()
+  )
+
+  tasks.push(
+    (async () => {
+      const started = Date.now()
+      const list = await resolveMiguAudio(song).catch(() => [])
+      return toSourceStatus('migu', SOURCE_LABELS.migu, list[0] || null, Date.now() - started, '未匹配到可播版本')
+    })()
+  )
+
+  return Promise.all(tasks)
 }

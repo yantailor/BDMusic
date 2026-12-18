@@ -241,11 +241,6 @@ export default function AlbumPage() {
                     {song.fee !== undefined && song.fee > 0 && (
                       <span className="vip-tag">VIP</span>
                     )}
-                    {song.trial && (
-                      <span className="trial-chip" title="原平台该曲目仅提供试听片段，播放时会自动尝试其他音源">
-                        仅试听{song.trialSeconds || 30}秒
-                      </span>
-                    )}
                   </div>
                   <div className="track-artists">
                     {song.artists.map((a) => a.name).join(' / ')}

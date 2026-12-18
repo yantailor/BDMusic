@@ -89,6 +89,8 @@ async function loadCurrent(): Promise<void> {
   state.setPlaying(false)
   state.setProgress(0)
   state.setDuration(song?.duration || 0)
+  state.setTrialSeconds(0)
+  state.setPlaySource(null)
 
   if (!song) {
     state.setLoading(false)
@@ -98,10 +100,18 @@ async function loadCurrent(): Promise<void> {
   state.setLoading(true)
   void loadLyrics(song, seq)
 
-  let candidates: { url: string }[] = []
+  let candidates: {
+    url: string
+    source?: string
+    label?: string
+    trial?: boolean
+    trialSeconds?: number
+  }[] = []
+  let fallbackTrialSeconds = 0
   try {
     const resolved = await api().resolvePlay(song)
     candidates = resolved.candidates
+    if (resolved.trial) fallbackTrialSeconds = resolved.trialSeconds || 30
   } catch {
     candidates = []
   }
@@ -114,6 +124,18 @@ async function loadCurrent(): Promise<void> {
     if (!ready) continue
 
     consecutiveFailures = 0
+    // 只有实际播放的确实是试听流时才提示，切换成功后立即同步标记
+    const playedTrialSeconds =
+      candidate.trial === true
+        ? candidate.trialSeconds || 30
+        : candidate.trial === false
+          ? 0
+          : fallbackTrialSeconds
+    store().setTrialSeconds(playedTrialSeconds)
+    store().setPlaySource({
+      source: candidate.source || 'unknown',
+      label: candidate.label || '在线音源'
+    })
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       store().setDuration(audio.duration * 1000)
     }
@@ -140,6 +162,8 @@ async function loadCurrent(): Promise<void> {
   if (seq !== loadSeq) return
   state.setLoading(false)
   state.setPlaying(false)
+  state.setTrialSeconds(0)
+  state.setPlaySource(null)
   desiredPlaying = false
   releaseAudio()
   consecutiveFailures += 1
@@ -292,6 +316,7 @@ function cancelPendingLoad(): void {
   state.setLoading(false)
   state.setPlaying(false)
   state.setProgress(0)
+  state.setTrialSeconds(0)
 }
 
 export function togglePlay(): void {

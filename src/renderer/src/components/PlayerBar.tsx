@@ -27,6 +27,7 @@ export default function PlayerBar() {
   const isLoading = useAppStore((state) => state.isLoading)
   const progress = useAppStore((state) => state.progress)
   const duration = useAppStore((state) => state.duration)
+  const trialSeconds = useAppStore((state) => state.trialSeconds)
   const volume = useAppStore((state) => state.volume)
   const mode = useAppStore((state) => state.mode)
   const queueLength = useAppStore((state) => state.queue.length)
@@ -101,7 +102,11 @@ export default function PlayerBar() {
               <span className="text-ellipsis">还没有播放歌曲</span>
             )}
             {isLoading && <span className="buffering-chip">加载中</span>}
-            {song?.trial && <span className="trial-chip">仅试听{song.trialSeconds || 30}秒</span>}
+            {trialSeconds > 0 && (
+              <span className="trial-chip" title="当前音源只提供试听片段">
+                试听 {trialSeconds} 秒
+              </span>
+            )}
           </div>
           <div className="player-artist text-ellipsis">
             {!song

@@ -9,6 +9,10 @@ import type {
   ChartSummary,
   LyricPayload,
   PlaylistSummary,
+  SearchAlbumsPage,
+  SearchArtistsPage,
+  SearchPlaylistsPage,
+  SearchSongsPage,
   Song
 } from './types'
 
@@ -77,11 +81,41 @@ async function enrichSongCovers(songs: Song[]): Promise<Song[]> {
   }
 }
 
+/** 搜索接口：type=1 单曲 / 100 歌手 / 10 专辑 / 1000 歌单 */
+async function searchWeb(keyword: string, type: number, offset: number, limit: number): Promise<any> {
+  const url = `${BASE}/api/search/get/web?s=${encodeURIComponent(keyword)}&type=${type}&limit=${limit}&offset=${offset}`
+  return request<any>(url, { headers: NET_EASE_HEADERS, timeout: 12000 })
+}
+
+/**
+ * 分页元信息：接口给的总数为准，同时兜底「已翻到的位置」，
+ * 避免某些关键词下 total 缺失或小于实际偏移导致进度条错乱。
+ */
+function pageMeta(count: unknown, offset: number, length: number): { total: number; hasMore: boolean } {
+  const total = Math.max(Number(count) || 0, offset + length)
+  return { total, hasMore: length > 0 && offset + length < total }
+}
+
+function clampLimit(limit: number, fallback: number): number {
+  return Math.max(1, Math.min(Math.floor(limit) || fallback, 100))
+}
+
+function clampOffset(offset: number): number {
+  return Math.max(0, Math.floor(offset) || 0)
+}
+
+export async function searchSongsPage(keyword: string, offset = 0, limit = 50): Promise<SearchSongsPage> {
+  const safeOffset = clampOffset(offset)
+  const safeLimit = clampLimit(limit, 50)
+  const data = await searchWeb(keyword, 1, safeOffset, safeLimit)
+  const raw = Array.isArray(data?.result?.songs) ? data.result.songs.slice(0, safeLimit) : []
+  const songs = raw.map(mapSong).filter(Boolean) as Song[]
+  const enriched = await enrichSongCovers(songs)
+  return { songs: enriched, ...pageMeta(data?.result?.songCount, safeOffset, enriched.length) }
+}
+
 export async function searchSongs(keyword: string, limit = 30, offset = 0): Promise<Song[]> {
-  const url = `${BASE}/api/search/get/web?s=${encodeURIComponent(keyword)}&type=1&limit=${limit}&offset=${offset}`
-  const data = await request<any>(url, { headers: NET_EASE_HEADERS, timeout: 12000 })
-  const songs = (data?.result?.songs || []).map(mapSong).filter(Boolean) as Song[]
-  return enrichSongCovers(songs)
+  return (await searchSongsPage(keyword, offset, limit)).songs
 }
 
 export function mapArtist(raw: any): ArtistInfo {
@@ -99,10 +133,17 @@ export function mapArtist(raw: any): ArtistInfo {
   }
 }
 
+export async function searchArtistsPage(keyword: string, offset = 0, limit = 24): Promise<SearchArtistsPage> {
+  const safeOffset = clampOffset(offset)
+  const safeLimit = clampLimit(limit, 24)
+  const data = await searchWeb(keyword, 100, safeOffset, safeLimit)
+  const raw = Array.isArray(data?.result?.artists) ? data.result.artists.slice(0, safeLimit) : []
+  const artists = raw.map(mapArtist)
+  return { artists, ...pageMeta(data?.result?.artistCount, safeOffset, artists.length) }
+}
+
 export async function searchArtists(keyword: string, limit = 12): Promise<ArtistInfo[]> {
-  const url = `${BASE}/api/search/get/web?s=${encodeURIComponent(keyword)}&type=100&limit=${limit}&offset=0`
-  const data = await request<any>(url, { headers: NET_EASE_HEADERS })
-  return (data?.result?.artists || []).map(mapArtist)
+  return (await searchArtistsPage(keyword, 0, limit)).artists
 }
 
 function mapAlbum(raw: any, fallbackArtist?: ArtistInfo): AlbumSummary {
@@ -122,10 +163,13 @@ function mapAlbum(raw: any, fallbackArtist?: ArtistInfo): AlbumSummary {
   }
 }
 
-export async function searchAlbums(keyword: string, limit = 12): Promise<AlbumSummary[]> {
-  const url = `${BASE}/api/search/get/web?s=${encodeURIComponent(keyword)}&type=10&limit=${limit}&offset=0`
-  const data = await request<any>(url, { headers: NET_EASE_HEADERS })
-  return (data?.result?.albums || []).map((a: any) => mapAlbum(a))
+export async function searchAlbumsPage(keyword: string, offset = 0, limit = 24): Promise<SearchAlbumsPage> {
+  const safeOffset = clampOffset(offset)
+  const safeLimit = clampLimit(limit, 24)
+  const data = await searchWeb(keyword, 10, safeOffset, safeLimit)
+  const raw = Array.isArray(data?.result?.albums) ? data.result.albums.slice(0, safeLimit) : []
+  const albums = raw.map((a: any) => mapAlbum(a))
+  return { albums, ...pageMeta(data?.result?.albumCount, safeOffset, albums.length) }
 }
 
 export function mapPlaylist(raw: any): PlaylistSummary {
@@ -142,10 +186,17 @@ export function mapPlaylist(raw: any): PlaylistSummary {
   }
 }
 
-export async function searchPlaylists(keyword: string, limit = 9): Promise<PlaylistSummary[]> {
-  const url = `${BASE}/api/search/get/web?s=${encodeURIComponent(keyword)}&type=1000&limit=${limit}&offset=0`
-  const data = await request<any>(url, { headers: NET_EASE_HEADERS })
-  return (data?.result?.playlists || []).map(mapPlaylist)
+export async function searchPlaylistsPage(
+  keyword: string,
+  offset = 0,
+  limit = 24
+): Promise<SearchPlaylistsPage> {
+  const safeOffset = clampOffset(offset)
+  const safeLimit = clampLimit(limit, 24)
+  const data = await searchWeb(keyword, 1000, safeOffset, safeLimit)
+  const raw = Array.isArray(data?.result?.playlists) ? data.result.playlists.slice(0, safeLimit) : []
+  const playlists = raw.map(mapPlaylist)
+  return { playlists, ...pageMeta(data?.result?.playlistCount, safeOffset, playlists.length) }
 }
 
 export async function getArtistDetail(id: string): Promise<{ artist: ArtistInfo; songs: Song[] }> {

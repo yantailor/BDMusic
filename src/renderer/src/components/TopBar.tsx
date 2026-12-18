@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Gem, Minus, Moon, Search, Square, X } from '
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../store'
 import { cn } from '../utils'
+import SourcePanel from './SourcePanel'
 
 export default function TopBar() {
   const navStack = useAppStore((state) => state.navStack)
@@ -13,7 +14,25 @@ export default function TopBar() {
   const setTheme = useAppStore((state) => state.setTheme)
   const [keyword, setKeyword] = useState('')
   const [maximized, setMaximized] = useState(false)
+  const [sourceOpen, setSourceOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const sourceRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!sourceOpen) return undefined
+    const onDown = (event: MouseEvent): void => {
+      if (sourceRef.current && !sourceRef.current.contains(event.target as Node)) setSourceOpen(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setSourceOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [sourceOpen])
 
   const route = navStack[navIndex]
   const searchKeyword = route.page === 'search' ? route.keyword || '' : ''
@@ -108,10 +127,18 @@ export default function TopBar() {
             <span>拟物</span>
           </button>
         </div>
-        <span className="source-chip">
-          <span className="dot" />
-          多源音源
-        </span>
+        <div className="source-anchor" ref={sourceRef}>
+          <button
+            className={cn('source-chip source-chip-btn', sourceOpen && 'is-open')}
+            onClick={() => setSourceOpen((value) => !value)}
+            aria-expanded={sourceOpen}
+            title="查看当前音源与各源可用状态"
+          >
+            <span className="dot" />
+            多源音源
+          </button>
+          {sourceOpen && <SourcePanel onClose={() => setSourceOpen(false)} />}
+        </div>
         <div className="win-controls">
           <button className="win-btn" aria-label="最小化" onClick={() => void window.bdMusic.minimize()}>
             <Minus size={15} />

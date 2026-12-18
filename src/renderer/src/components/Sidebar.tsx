@@ -7,6 +7,7 @@ import {
   ListMusic,
   Monitor,
   Music2,
+  Pencil,
   Plus,
   Radio as RadioIcon,
   Search,
@@ -16,12 +17,85 @@ import {
   Settings as SettingsIcon,
   Youtube
 } from 'lucide-react'
-import { useState } from 'react'
-import { useAppStore } from '../store'
+import { useEffect, useRef, useState } from 'react'
+import { DEFAULT_USERNAME, USERNAME_MAX, useAppStore } from '../store'
 import { cn } from '../utils'
 import Cover from './Cover'
 import { CreatePlaylistDialog } from './Dialogs'
 import logo from '../assets/logo.png'
+
+/** 侧栏底部的昵称：点击就地编辑，回车保存、Esc 取消 */
+function InlineUserName({
+  value,
+  variant,
+  onSave
+}: {
+  value: string
+  variant: 'bar' | 'rail'
+  onSave: (name: string) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const activeRef = useRef(false)
+
+  useEffect(() => {
+    if (!editing) return
+    inputRef.current?.focus()
+    inputRef.current?.select()
+  }, [editing])
+
+  const start = (): void => {
+    activeRef.current = true
+    setDraft(value)
+    setEditing(true)
+  }
+
+  const finish = (save: boolean): void => {
+    if (!activeRef.current) return
+    activeRef.current = false
+    setEditing(false)
+    if (save) onSave(draft)
+  }
+
+  if (editing) {
+    return (
+      <input
+        ref={inputRef}
+        className="user-name-input"
+        value={draft}
+        maxLength={USERNAME_MAX}
+        placeholder={DEFAULT_USERNAME}
+        spellCheck={false}
+        aria-label="昵称"
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => finish(true)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            finish(true)
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            finish(false)
+          }
+        }}
+      />
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      className={variant === 'rail' ? 'rail-user' : 'user-name'}
+      onClick={start}
+      title="点击修改昵称"
+    >
+      <span>{value || DEFAULT_USERNAME}</span>
+      <Pencil size={variant === 'rail' ? 9 : 11} />
+    </button>
+  )
+}
 
 export default function Sidebar() {
   const navStack = useAppStore((state) => state.navStack)
@@ -33,6 +107,8 @@ export default function Sidebar() {
   const playlists = useAppStore((state) => state.playlists)
   const setShowQueue = useAppStore((state) => state.setShowQueue)
   const theme = useAppStore((state) => state.theme)
+  const username = useAppStore((state) => state.username)
+  const setUsername = useAppStore((state) => state.setUsername)
   const [creating, setCreating] = useState(false)
 
   const route = navStack[navIndex]
@@ -82,8 +158,8 @@ export default function Sidebar() {
           })}
         </nav>
         <div className="rail-foot">
-          <span className="online-dot" />
-          <span>在线</span>
+          <InlineUserName value={username} variant="rail" onSave={setUsername} />
+          <span className="online-dot" title="服务正常" />
         </div>
       </aside>
     )
@@ -231,8 +307,8 @@ export default function Sidebar() {
         <span className="user-avatar">
           <Music2 size={16} />
         </span>
-        <div>
-          <strong>本地用户</strong>
+        <div className="user-meta">
+          <InlineUserName value={username} variant="bar" onSave={setUsername} />
           <small>多源音源 · 自动缓存</small>
         </div>
         <button

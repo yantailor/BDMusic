@@ -4,6 +4,8 @@ import { getMetingLyric } from './meting'
 import * as netease from './netease'
 import {
   buildNeteaseCandidates,
+  checkAllSources,
+  getRecentSourceStatuses,
   probeNeteaseCandidate,
   resolveGdStudioAudio,
   resolveMiguAudio,
@@ -11,21 +13,33 @@ import {
 } from './sources'
 import type {
   AlbumPageData,
+  AlbumSummary,
+  ArtistInfo,
   ArtistPageData,
   ArtistSongsPage,
   HomeData,
   LyricPayload,
   PlaylistDetail,
+  PlaylistSummary,
   PlayUrlCandidate,
   RecommendResult,
   ResolvePlayResult,
+  SearchAlbumsPage,
+  SearchArtistsPage,
+  SearchPlaylistsPage,
   SearchResult,
+  SearchSongsPage,
   Song,
+  SourceStatus,
   TasteProfile
 } from './types'
 import { vkeysSearch } from './vkeys'
 
 const MINUTE = 60 * 1000
+
+/** 搜索结果每页数量：单曲翻页体量大，卡片类一屏能放下的更多 */
+const SEARCH_SONGS_PAGE_SIZE = 50
+const SEARCH_CARDS_PAGE_SIZE = 24
 
 const DEFAULT_SEEDS = [
   '周杰伦',
@@ -127,70 +141,132 @@ async function searchWithFallback(keyword: string, limit: number, offset: number
   }
 }
 
-/** 列表里最多探测多少首，避免长歌单请求过多 */
-const TRIAL_HINT_LIMIT = 150
-
-/**
- * 批量标注「官方仅提供试听」的曲目：
- * 只多打一次网易云接口（50 首/次），用于列表上的小标签。
- */
-async function markTrialSongs(songs: Song[]): Promise<Song[]> {
-  const ids = songs
-    .slice(0, TRIAL_HINT_LIMIT)
-    .map((song) => song.id)
-    .filter((id) => /^\d+$/.test(id))
-  if (!ids.length) return songs
-  try {
-    const metas = await netease.getPlayUrlMetas(ids)
-    if (!metas.size) return songs
-    return songs.map((song) => {
-      const meta = metas.get(song.id)
-      if (!meta || meta.trialEnd <= 0) return song
-      return { ...song, trial: true, trialSeconds: meta.trialEnd }
-    })
-  } catch {
-    return songs
-  }
-}
-
 export async function searchAll(keyword: string): Promise<SearchResult> {
   const kw = keyword.trim()
   if (!kw) {
-    return { songs: [], artists: [], albums: [], playlists: [], source: 'none' }
+    return {
+      songs: [],
+      artists: [],
+      albums: [],
+      playlists: [],
+      songsTotal: 0,
+      artistsTotal: 0,
+      albumsTotal: 0,
+      playlistsTotal: 0,
+      source: 'none'
+    }
   }
   return cached(
     `search:${kw}`,
     10 * MINUTE,
     async () => {
       const [songsResult, artistsResult, albumsResult, playlistsResult] = await Promise.allSettled([
-        netease.searchSongs(kw, 30),
-        netease.searchArtists(kw, 12),
-        netease.searchAlbums(kw, 12),
-        netease.searchPlaylists(kw, 9)
+        netease.searchSongsPage(kw, 0, SEARCH_SONGS_PAGE_SIZE),
+        netease.searchArtistsPage(kw, 0, SEARCH_CARDS_PAGE_SIZE),
+        netease.searchAlbumsPage(kw, 0, SEARCH_CARDS_PAGE_SIZE),
+        netease.searchPlaylistsPage(kw, 0, SEARCH_CARDS_PAGE_SIZE)
       ])
 
-      let songs = songsResult.status === 'fulfilled' ? songsResult.value : []
+      const songsPage =
+        songsResult.status === 'fulfilled'
+          ? songsResult.value
+          : { songs: [] as Song[], total: 0, hasMore: false }
+      let songs = songsPage.songs
+      let songsTotal = Math.max(songsPage.total, songs.length)
       let source = 'netease'
       if (!songs.length) {
         try {
           songs = await vkeysSearch(kw, 30)
+          songsTotal = songs.length
           source = songs.length ? 'vkeys' : 'none'
         } catch {
           source = 'none'
         }
       }
-      songs = await markTrialSongs(songs)
+
+      const artistsPage =
+        artistsResult.status === 'fulfilled'
+          ? artistsResult.value
+          : { artists: [] as ArtistInfo[], total: 0, hasMore: false }
+      const albumsPage =
+        albumsResult.status === 'fulfilled'
+          ? albumsResult.value
+          : { albums: [] as AlbumSummary[], total: 0, hasMore: false }
+      const playlistsPage =
+        playlistsResult.status === 'fulfilled'
+          ? playlistsResult.value
+          : { playlists: [] as PlaylistSummary[], total: 0, hasMore: false }
+
+      const artists = artistsPage.artists
+      const albums = albumsPage.albums
+      const playlists = playlistsPage.playlists
 
       return {
         songs,
-        artists: artistsResult.status === 'fulfilled' ? artistsResult.value : [],
-        albums: albumsResult.status === 'fulfilled' ? albumsResult.value : [],
-        playlists: playlistsResult.status === 'fulfilled' ? playlistsResult.value : [],
+        artists,
+        albums,
+        playlists,
+        songsTotal: Math.max(songsTotal, songs.length),
+        artistsTotal: Math.max(artistsPage.total, artists.length),
+        albumsTotal: Math.max(albumsPage.total, albums.length),
+        playlistsTotal: Math.max(playlistsPage.total, playlists.length),
         source
       }
     },
     { allowStale: true }
   )
+}
+
+/** 搜索单曲分页：每页 50 首，offset 递增翻到底 */
+export async function searchSongsPage(
+  keyword: string,
+  offset: number,
+  limit = SEARCH_SONGS_PAGE_SIZE
+): Promise<SearchSongsPage> {
+  const kw = keyword.trim()
+  if (!kw) return { songs: [], total: 0, hasMore: false }
+  try {
+    const page = await netease.searchSongsPage(kw, offset, limit)
+    if (page.songs.length) return page
+    // 网易云翻页失败时尝试备用音源（仅首页兜底）
+    if (offset > 0) return page
+    const fallback = await vkeysSearch(kw, Math.min(limit, 30))
+    return { songs: fallback, total: fallback.length, hasMore: false }
+  } catch {
+    if (offset > 0) throw new Error('搜索分页失败')
+    const fallback = await vkeysSearch(kw, Math.min(limit, 30)).catch(() => [] as Song[])
+    return { songs: fallback, total: fallback.length, hasMore: false }
+  }
+}
+
+export async function searchArtistsPage(
+  keyword: string,
+  offset: number,
+  limit = SEARCH_CARDS_PAGE_SIZE
+): Promise<SearchArtistsPage> {
+  const kw = keyword.trim()
+  if (!kw) return { artists: [], total: 0, hasMore: false }
+  return netease.searchArtistsPage(kw, offset, limit)
+}
+
+export async function searchAlbumsPage(
+  keyword: string,
+  offset: number,
+  limit = SEARCH_CARDS_PAGE_SIZE
+): Promise<SearchAlbumsPage> {
+  const kw = keyword.trim()
+  if (!kw) return { albums: [], total: 0, hasMore: false }
+  return netease.searchAlbumsPage(kw, offset, limit)
+}
+
+export async function searchPlaylistsPage(
+  keyword: string,
+  offset: number,
+  limit = SEARCH_CARDS_PAGE_SIZE
+): Promise<SearchPlaylistsPage> {
+  const kw = keyword.trim()
+  if (!kw) return { playlists: [], total: 0, hasMore: false }
+  return netease.searchPlaylistsPage(kw, offset, limit)
 }
 
 async function buildDaily(profile?: TasteProfile | null): Promise<Song[]> {
@@ -414,7 +490,12 @@ async function resolveAcrossSources(song: Song): Promise<ResolvePlayResult> {
       }
     }
     return {
-      candidates: ordered.map((item) => item.candidate).slice(0, 4),
+      // 每个候选带上自己的试听信息，播放器据此只对真正播到的试听流做提示
+      candidates: ordered.slice(0, 4).map((item) => ({
+        ...item.candidate,
+        trial: item.full === false,
+        trialSeconds: item.full === false ? item.seconds : undefined
+      })),
       available: true,
       trial: onlyTrial,
       trialSeconds: onlyTrial ? seconds : undefined,
@@ -430,7 +511,7 @@ export async function resolvePlay(song: Song): Promise<ResolvePlayResult> {
   const artistKey = song.artists.map((a) => a.name).join('/')
   const key = `play:${song.id}:${song.name}:${artistKey}`
   // 旧版本可能把 30 秒试听片段缓存到了备用镜像地址下，这类曲目不能直接吃缓存
-  let trialHint = song.trial === true || song.fee === 1 || song.fee === 4
+  let trialHint = song.fee === 1 || song.fee === 4
   if (!trialHint && song.fee === undefined) {
     try {
       const meta = (await netease.getPlayUrlMetas([song.id])).get(song.id)
@@ -458,6 +539,29 @@ export async function resolvePlay(song: Song): Promise<ResolvePlayResult> {
     warmAudioCache(result.candidates[0].url)
   }
   return result
+}
+
+const sourceStatusCache = new Map<string, { exp: number; list: SourceStatus[] }>()
+const SOURCE_STATUS_TTL = 30 * 1000
+
+/** 「多源资源」面板：返回本次歌曲各音源的探测状态，30 秒内复用上一次结果 */
+export async function checkSources(song: Song, force = false): Promise<SourceStatus[]> {
+  const key = `${song.id}:${song.name}`
+  const hit = sourceStatusCache.get(key)
+  if (!force && hit && hit.exp > Date.now()) return hit.list
+
+  // 播放时已经探测过的话直接展示最近一次真实结果，不用再等一轮
+  if (!force) {
+    const recent = getRecentSourceStatuses(song.id)
+    if (recent.length >= 5) {
+      sourceStatusCache.set(key, { exp: Date.now() + SOURCE_STATUS_TTL, list: recent })
+      return recent
+    }
+  }
+
+  const list = await checkAllSources(song)
+  sourceStatusCache.set(key, { exp: Date.now() + SOURCE_STATUS_TTL, list })
+  return list
 }
 
 export async function getLyricForSong(song: Song): Promise<LyricPayload> {
@@ -495,8 +599,7 @@ export async function getArtistPage(id: string): Promise<ArtistPageData> {
     3600 * 1000,
     async () => {
       try {
-        const page = await netease.getArtistPage(id)
-        return { ...page, songs: await markTrialSongs(page.songs) }
+        return await netease.getArtistPage(id)
       } catch {
         return { artist: null, songs: [], albums: [], available: false }
       }
@@ -505,24 +608,12 @@ export async function getArtistPage(id: string): Promise<ArtistPageData> {
   )
 }
 
-/**
- * 歌手全部歌曲分页（每页最多 100 首）。
- * 首屏才探测「仅试听」标记，后续分页跳过探测，避免翻页时多打一堆接口。
- */
-export async function getArtistSongsPage(
-  id: string,
-  offset = 0,
-  limit = 100,
-  markTrial = false
-): Promise<ArtistSongsPage> {
+/** 歌手全部歌曲分页（每页最多 100 首） */
+export async function getArtistSongsPage(id: string, offset = 0, limit = 100): Promise<ArtistSongsPage> {
   return cached(
-    `artist-songs:${id}:${offset}:${limit}:${markTrial ? 'trial' : 'plain'}`,
+    `artist-songs:${id}:${offset}:${limit}`,
     30 * MINUTE,
-    async () => {
-      const page = await netease.getArtistSongsPage(id, offset, limit)
-      if (!markTrial || !page.songs.length) return page
-      return { ...page, songs: await markTrialSongs(page.songs) }
-    },
+    () => netease.getArtistSongsPage(id, offset, limit),
     { allowStale: true }
   )
 }
@@ -533,8 +624,7 @@ export async function getAlbumPage(id: string): Promise<AlbumPageData> {
     3600 * 1000,
     async () => {
       try {
-        const page = await netease.getAlbumPage(id)
-        return { ...page, songs: await markTrialSongs(page.songs) }
+        return await netease.getAlbumPage(id)
       } catch {
         return { album: null, songs: [], available: false }
       }
@@ -552,7 +642,7 @@ export async function getPlaylistPage(id: string): Promise<PlaylistDetail | null
         const detail = await netease.getPlaylistDetail(id)
         return {
           ...detail.playlist,
-          songs: await markTrialSongs(detail.songs),
+          songs: detail.songs,
           songCount: detail.songs.length
         }
       } catch {

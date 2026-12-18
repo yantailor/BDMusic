@@ -91,11 +91,6 @@ export default function SongTable({
               <div className="song-main">
                 <div className="song-title">
                   <span className="text-ellipsis">{song.name}</span>
-                  {song.trial && (
-                    <span className="trial-chip" title="原平台该曲目仅提供试听片段，播放时会自动尝试其他音源">
-                      仅试听{song.trialSeconds || 30}秒
-                    </span>
-                  )}
                 </div>
                 <div className="song-artist">
                   {song.artists.length ? (
@@ -233,11 +228,6 @@ export function SongGrid({ songs, context, emptyText = '暂无推荐' }: SongGri
             <div className="song-grid-info">
               <div className="song-grid-title">
                 <span className="text-ellipsis">{song.name}</span>
-                {song.trial && (
-                  <span className="trial-chip" title="原平台该曲目仅提供试听片段，播放时会自动尝试其他音源">
-                    仅试听{song.trialSeconds || 30}秒
-                  </span>
-                )}
               </div>
               <div className="song-grid-artist text-ellipsis">
                 {song.artists[0]?.id ? (

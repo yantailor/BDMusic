@@ -134,8 +134,7 @@ export default function ArtistPage() {
     setSongsLoading(true)
     setSongsError('')
     try {
-      // 只给第一页补「仅试听」标记，后续分页跳过探测，翻页更快
-      const page = await window.bdMusic.getArtistSongs(id, offset, SONGS_PAGE_SIZE, offset === 0)
+      const page = await window.bdMusic.getArtistSongs(id, offset, SONGS_PAGE_SIZE)
       if (seq !== songsSeq.current) return
       const merged = reset ? [] : [...songsRef.current]
       const seen = new Set(merged.map((song) => song.id))
@@ -182,7 +181,7 @@ export default function ArtistPage() {
     let total = songsCount
     if (!first.length) {
       try {
-        const page = await window.bdMusic.getArtistSongs(id, 0, SONGS_PAGE_SIZE, true)
+        const page = await window.bdMusic.getArtistSongs(id, 0, SONGS_PAGE_SIZE)
         if (token !== playAllSeq.current) return
         first = page.songs
         total = Math.max(page.total, first.length)
@@ -213,7 +212,7 @@ export default function ArtistPage() {
     let offset = first.length
     while (offset < total) {
       const page = await window.bdMusic
-        .getArtistSongs(id, offset, SONGS_PAGE_SIZE, false)
+        .getArtistSongs(id, offset, SONGS_PAGE_SIZE)
         .catch(() => null)
       if (token !== playAllSeq.current) return
       if (!page) {

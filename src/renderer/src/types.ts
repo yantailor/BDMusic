@@ -13,8 +13,13 @@ export type {
   PlaylistSummary,
   RecommendResult,
   ResolvePlayResult,
+  SearchAlbumsPage,
+  SearchArtistsPage,
+  SearchPlaylistsPage,
   SearchResult,
+  SearchSongsPage,
   Song,
+  SourceStatus,
   TasteProfile
 } from '../../main/music/types'
 

@@ -20,6 +20,7 @@ function greeting(): string {
 export default function HomePage() {
   const navigate = useAppStore((state) => state.navigate)
   const theme = useAppStore((state) => state.theme)
+  const username = useAppStore((state) => state.username)
   const [data, setData] = useState<HomeData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -79,7 +80,7 @@ export default function HomePage() {
         <div>
           <span className="eyebrow">
             <Sparkles size={14} />
-            Hi，{greeting()}
+            Hi，{username || greeting()}
           </span>
           <h1>今日为你推荐</h1>
           <p>

@@ -95,6 +95,7 @@ export default function NowPlaying() {
   const isLoading = useAppStore((state) => state.isLoading)
   const progress = useAppStore((state) => state.progress)
   const duration = useAppStore((state) => state.duration)
+  const trialSeconds = useAppStore((state) => state.trialSeconds)
   const volume = useAppStore((state) => state.volume)
   const lyrics = useAppStore((state) => state.lyrics)
   const lyricLoading = useAppStore((state) => state.lyricLoading)
@@ -173,7 +174,7 @@ export default function NowPlaying() {
             <div className="np-tags">
               <span>多源音源</span>
               <span>自动降级</span>
-              {song?.trial && <span className="np-trial-tag">仅试听 {song.trialSeconds || 30} 秒</span>}
+              {trialSeconds > 0 && <span className="np-trial-tag">试听 {trialSeconds} 秒</span>}
             </div>
           </div>
 
