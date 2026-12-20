@@ -252,6 +252,9 @@ interface AppState {
   shortcuts: ShortcutMap
   setShortcut: (id: ShortcutId, combo: string) => boolean
   resetShortcuts: () => void
+  /** 系统层注册失败（被其他程序占用）的快捷键，由主进程回报 */
+  shortcutConflicts: ShortcutId[]
+  setShortcutStatus: (status: { global: ShortcutId[]; conflicts: ShortcutId[] }) => void
 
   toast: { id: number; text: string } | null
   showToast: (text: string) => void
@@ -627,6 +630,9 @@ export const useAppStore = create<AppState>()(
       set({ shortcuts })
       get().showToast('音乐快捷键已恢复默认')
     },
+
+    shortcutConflicts: [],
+    setShortcutStatus: (status) => set({ shortcutConflicts: status.conflicts }),
 
     toast: null,
     showToast: (text) => {

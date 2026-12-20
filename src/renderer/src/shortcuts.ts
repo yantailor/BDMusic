@@ -7,43 +7,43 @@ export interface ShortcutDef {
   defaultCombo: string
 }
 
-/** 设置页按此顺序展示，默认值互不冲突 */
+/** 设置页按此顺序展示，默认值互不冲突；带修饰键的组合会注册到系统层 */
 export const SHORTCUT_DEFS: ShortcutDef[] = [
   {
     id: 'playPause',
     label: '播放 / 暂停',
-    hint: '与播放栏中间的播放按钮行为一致，默认沿用空格键',
+    hint: '空格只在窗口内生效，另外会尝试占用系统媒体键，在其他软件里也能暂停',
     defaultCombo: 'Space'
   },
   {
     id: 'previous',
     label: '上一首',
     hint: '播放超过 4 秒时先回到本曲开头，再按一次切换上一首',
-    defaultCombo: 'Ctrl+ArrowLeft'
+    defaultCombo: 'Ctrl+Shift+ArrowLeft'
   },
   {
     id: 'next',
     label: '下一首',
     hint: '按当前播放模式切换到下一首',
-    defaultCombo: 'Ctrl+ArrowRight'
+    defaultCombo: 'Ctrl+Shift+ArrowRight'
   },
   {
     id: 'volumeUp',
     label: '音量增加',
     hint: '每次提高 5%，按住可连续调节',
-    defaultCombo: 'Ctrl+ArrowUp'
+    defaultCombo: 'Ctrl+Shift+ArrowUp'
   },
   {
     id: 'volumeDown',
     label: '音量减小',
     hint: '每次降低 5%，按住可连续调节',
-    defaultCombo: 'Ctrl+ArrowDown'
+    defaultCombo: 'Ctrl+Shift+ArrowDown'
   },
   {
     id: 'mute',
     label: '静音 / 取消静音',
     hint: '再次按下恢复上一次的音量',
-    defaultCombo: 'KeyM'
+    defaultCombo: 'Ctrl+Shift+KeyM'
   }
 ]
 

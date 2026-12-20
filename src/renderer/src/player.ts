@@ -1,5 +1,5 @@
 import { buildTasteProfile, getCurrentSong, useAppStore } from './store'
-import type { Song } from './types'
+import type { MediaCommand, Song } from './types'
 import { parseLrc } from './utils'
 
 const audio = new Audio()
@@ -601,6 +601,33 @@ export function refreshRadio(): void {
       store().showToast('私人电台已更新')
     })
     .catch(() => store().showToast('电台获取失败，请检查网络'))
+}
+
+/**
+ * 音乐控制命令的唯一出口：窗口内快捷键、系统级热键和托盘菜单都走这里，
+ * 保证三处的播放行为与状态完全一致。
+ */
+export function runMediaCommand(command: MediaCommand): void {
+  switch (command) {
+    case 'playPause':
+      togglePlay()
+      return
+    case 'previous':
+      previous()
+      return
+    case 'next':
+      advance(true)
+      return
+    case 'volumeUp':
+      adjustVolume(0.05)
+      return
+    case 'volumeDown':
+      adjustVolume(-0.05)
+      return
+    case 'mute':
+      toggleMute()
+      return
+  }
 }
 
 export function seek(ms: number): void {
