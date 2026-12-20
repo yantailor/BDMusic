@@ -29,7 +29,11 @@ export default defineConfig({
     plugins: [react()],
     build: {
       rollupOptions: {
-        input: resolve(__dirname, 'src/renderer/index.html')
+        // 第二个入口：桌面歌词浮窗，独立文档、不带主窗口的样式与状态
+        input: {
+          index: resolve(__dirname, 'src/renderer/index.html'),
+          lyric: resolve(__dirname, 'src/renderer/lyric.html')
+        }
       }
     }
   }

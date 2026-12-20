@@ -5,31 +5,34 @@ import { cn } from '../utils'
 interface SliderProps {
   value: number
   max: number
+  /** 默认 0；字号这类有下限的量程用 min 抬高起点 */
+  min?: number
   onCommit?: (value: number) => void
   onInput?: (value: number) => void
   className?: string
   ariaLabel?: string
 }
 
-export default function Slider({ value, max, onCommit, onInput, className, ariaLabel }: SliderProps) {
+export default function Slider({ value, max, min = 0, onCommit, onInput, className, ariaLabel }: SliderProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState(false)
   const [dragValue, setDragValue] = useState<number | null>(null)
   const shown = dragValue ?? value
-  const percent = max > 0 ? Math.min(100, Math.max(0, (shown / max) * 100)) : 0
+  const span = Math.max(0, max - min)
+  const percent = span > 0 ? Math.min(100, Math.max(0, ((shown - min) / span) * 100)) : 0
 
   const positionToValue = (clientX: number): number => {
     const rect = ref.current?.getBoundingClientRect()
-    if (!rect || rect.width === 0) return 0
+    if (!rect || rect.width === 0) return min
     const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
-    return ratio * max
+    return min + ratio * span
   }
 
   // 键盘步长取满量程的 1%，音量是 1%、进度是整首歌的 1%
-  const step = max > 0 ? Math.max(max / 100, 0.01) : 0.01
+  const step = span > 0 ? Math.max(span / 100, 0.01) : 0.01
 
   const commitValue = (next: number): void => {
-    const value = Math.min(max, Math.max(0, next))
+    const value = Math.min(max, Math.max(min, next))
     onInput?.(value)
     onCommit?.(value)
   }
@@ -71,7 +74,7 @@ export default function Slider({ value, max, onCommit, onInput, className, ariaL
       className={cn('slider', dragging && 'is-dragging', className)}
       role="slider"
       aria-label={ariaLabel}
-      aria-valuemin={0}
+      aria-valuemin={Math.round(min)}
       aria-valuemax={Math.round(max)}
       aria-valuenow={Math.round(shown)}
       tabIndex={0}

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' https: http: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:;"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BD Music 桌面歌词</title>
+  </head>
+  <body>
+    <div id="lyric" class="lyric-surface">
+      <div class="lyric-lines">
+        <div id="line-main" class="line-main"></div>
+        <div id="line-sub" class="line-sub"></div>
+      </div>
+    </div>
+    <script type="module" src="/src/lyric/main.ts"></script>
+  </body>
+</html>
