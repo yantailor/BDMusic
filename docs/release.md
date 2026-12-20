@@ -33,6 +33,21 @@
 
 所以：**发布页的正文要写成用户能看懂的话，附件的文件名不能随手改。**
 
+## 附件名要带平台前缀
+
+同一个版本以后还会有 macOS 版，两种系统的人下到同一个发布页上，必须一眼看出哪个包是给自己下的。规则是**同一个版本共用一个版本标记（tag），靠附件名区分平台**：
+
+| 平台 | 附件名 | 对应 `release/` 里的文件 |
+| --- | --- | --- |
+| Windows | `BD-Music-1.2.1-win-x64-Setup.exe` | `BD-Music-Setup-1.2.1.exe` |
+| Windows | `BD-Music-1.2.1-win-x64-portable.exe` | `BDMusic-1.2.1-Win64.exe` |
+| macOS | `BD-Music-1.2.1-mac-x64-Setup.dmg` | `BD-Music-1.2.1-mac-x64.dmg` |
+| macOS | `BD-Music-1.2.1-mac-arm64-portable.zip` | `BD-Music-1.2.1-mac-arm64.zip` |
+
+发布页标题相应写成 `BD Music 1.2.1 (Windows)`，两种平台都发过就是 `BD Music 1.2.1 (Windows, macOS)`；正文第一行固定写 `平台：Windows x64`（mac 版写 `平台：macOS x64、arm64`），空一行后再接更新说明。
+
+名字里的 `Setup` 和 `portable` 两个词不能省——客户端就是靠它们挑下载项的，平台前缀只是加在前面。**以后发 mac 版走 `--platform mac`，与 win 版共用同一个版本 tag**，不要另开 `v1.2.1-mac` 之类的 tag。
+
 ---
 
 ## 开始前：确认用的是 Node 20
@@ -103,6 +118,10 @@ node -v
 | `BDMusic-1.2.1-Win64.exe` | 绿色免安装版，双击即用 | 约 67 MB |
 | `BD-Music-1.2.1-x64.zip` | 压缩包 | 约 100 MB |
 
+这三个名字是打包工具自己起的，**不要手动改名**：平台前缀由发布脚本在上传时统一加上，改成 `BD-Music-1.2.1-win-x64-Setup.exe` 这种名字（见前面「附件名要带平台前缀」）。
+
+mac 版用 `npm run build:mac`，产物是 `BD-Music-<版本>-mac-x64.dmg` / `-mac-arm64.dmg` 和同名的 `.zip`，发布时加上 `--platform mac`。
+
 **这一步看到什么算通过**：三个文件名里的版本号都是 1.2.1；图标是正确的奶娃图标；双击安装包和绿色版都能启动，界面里（关于页）显示的版本号也是 1.2.1。
 
 到这里就该停了。**全部准备完毕，等你说「发吧」。**
@@ -146,7 +165,7 @@ node -v
 node .trae/skills/bdmusic-release/scripts/publish-release.mjs --dry-run
 ```
 
-配好了会看到：版本号校验通过、`发布计划` 里列出 tag / 标题 / 正文多少字 / 两个 exe 各多大、`凭据来源：…\.bdmusic\release-token`（只显示来源，不显示 token）、最后 `✓ 演练完成`。没配或文件是空的，会以失败结束并把上面这套步骤再打印一遍——照着补上再跑一次即可。
+配好了会看到：版本号校验通过、`发布计划` 里列出平台 / tag / 标题 / 正文多少字 / 两个附件的上传名与体积、`凭据来源：…\.bdmusic\release-token`（只显示来源，不显示 token）、最后 `✓ 演练完成`。没配或文件是空的，会以失败结束并把上面这套步骤再打印一遍——照着补上再跑一次即可。
 
 **5）以后要换 token（轮换）**：去 GitHub 那个 Fine-grained tokens 列表里把旧的 **Revoke** 掉，重新生成一个，覆盖到同一个 `release-token` 文件就完事，**不用改代码、不用重新打包**。另外提醒一句：token 一旦出现在聊天记录或截图里，配好之后就该轮换一次。
 
@@ -162,7 +181,7 @@ node .trae/skills/bdmusic-release/scripts/publish-release.mjs --dry-run
 node .trae/skills/bdmusic-release/scripts/publish-release.mjs --dry-run
 ```
 
-演练会打印：发布到哪个仓库、tag 是 `v1.2.1`、标题是什么、正文有多少字、两个 exe 各多大、凭据从哪里读到（只显示来源，不显示 token）。这一步不联网、不改任何东西，可以随便跑。
+演练会打印：发布到哪个仓库、平台是什么、tag 是 `v1.2.1`、标题是什么（`BD Music 1.2.1 (Windows)`）、正文有多少字（第一行是平台）、两个 exe 上传后会叫什么名字、凭据从哪里读到（只显示来源，不显示 token）。这一步不联网、不改任何东西，可以随便跑。
 
 2. 你说「发吧」之后，助手执行：
 
@@ -173,20 +192,21 @@ node .trae/skills/bdmusic-release/scripts/publish-release.mjs
 脚本会自己完成这些事：
 
 - 先跑版本号校验，`package.json`、`CHANGELOG.md`、最新 tag 三处不一致就直接中止；
-- 从 `CHANGELOG.md` 截取当前版本那一节，去掉标题行后当发布页正文；
-- 先查发布仓库里有没有同名的 `v1.2.1` 发布页：**有就停下并告诉你地址，不会覆盖**；
-- 创建发布页（tag `v1.2.1`、标题为版本号、不是草稿），再逐个上传两个 exe；文件是边读边传的，不会整包塞进内存。
+- 从 `CHANGELOG.md` 截取当前版本那一节，去掉标题行后当发布页正文，并在开头加一行 `平台：Windows x64`；
+- 给两个 exe 起平台化名字：`BD-Music-1.2.1-win-x64-Setup.exe`、`BD-Music-1.2.1-win-x64-portable.exe`；
+- 查发布仓库里有没有同名的 `v1.2.1` 发布页：没有就新建（标题 `BD Music 1.2.1 (Windows)`，不是草稿）；已经有就**不覆盖、也不停下**，而是在那一页上补本平台的附件，同名附件跳过并提示，不会重复上传 70 MB；
+- 上传是边读边传的，不会整包塞进内存。
 
-想换正文或换版本号时用参数：`--notes-file <文件路径>`、`--version 1.2.1`（版本号必须和 `package.json` 一致）。
+想换正文、换版本号或发别的平台时用参数：`--notes-file <文件路径>`、`--version 1.2.1`（必须和 `package.json` 一致）、`--platform mac`（发 macOS 版，与 win 版共用同一个 `v1.2.1` tag）。
 
 ### 方式 B：在网页上手动发布（没有 token、不想用命令时）
 
 1. 打开 `https://github.com/yantailor/BDMusic-releases`，点右侧的 **Releases**，再点 **Draft a new release**；
-2. **Choose a tag** 里填 `v1.2.1`，然后点创建（这个 tag 是发布仓库自己的，和源码仓库那个同名即可）；
-3. **Release title** 填 `BD Music 1.2.1`；
-4. **正文**：把 `CHANGELOG.md` 顶部那一节拷进去，去掉 `## [1.2.1] - 日期` 这一行标题，保留分类和条目，开头可以加一句问候。**客户端是按纯文本显示的**，所以别用表格、图片、折叠块这些花样；
-5. **附件**：把 `release/BD-Music-Setup-1.2.1.exe` 和 `release/BDMusic-1.2.1-Win64.exe` 两个文件拖进附件区，等上传进度条跑完（文件大，耐心等）；
-6. 确认没有勾选 **Set as a pre-release**，点 **Publish release**。
+2. **Choose the tag**：如果这个版本的发布页还没建，就填 `v1.2.1` 并新建 tag；如果已经有一页（比如已经发过 Windows 版，这次补 macOS 版），直接**选中原来那个 `v1.2.1`**，在现有发布页上编辑，不要另建 tag；
+3. **Release title** 填 `BD Music 1.2.1 (Windows)`（发过两个平台就写 `BD Music 1.2.1 (Windows, macOS)`）；
+4. **正文**：第一行写 `平台：Windows x64`（mac 版写 `平台：macOS x64、arm64`），空一行，再把 `CHANGELOG.md` 顶部那一节拷进去，去掉 `## [1.2.1] - 日期` 这一行标题，保留分类和条目，开头可以加一句问候。**客户端是按纯文本显示的**，所以别用表格、图片、折叠块这些花样；
+5. **附件**：网页上传时用的就是文件本名，所以先把要传的两个文件各复制一份、改成平台化名字（Windows：`BD-Music-1.2.1-win-x64-Setup.exe`、`BD-Music-1.2.1-win-x64-portable.exe`；macOS：`BD-Music-1.2.1-mac-arm64-Setup.dmg`、`BD-Music-1.2.1-mac-arm64-portable.zip`），再把改名后的文件拖进附件区，等上传进度条跑完（文件大，耐心等）。传完把复制出来的临时文件删掉，`release/` 里的原始文件不要动；
+6. 确认没有勾选 **Set as a pre-release**，点 **Publish release**（已有发布页则是 **Update release**）。
 
 要想每次都用网页，就不必配 token；配了 token 也不影响网页发布。
 
@@ -202,18 +222,19 @@ node .trae/skills/bdmusic-release/scripts/publish-release.mjs
 
 ### 几种方式都要满足的硬要求
 
-- tag 必须和源码仓库的 `v1.2.1` 一致（客户端比较版本号时会自动忽略 `v`）；
-- 只传这两个 exe，名字原样别改（客户端靠名字里的 `Setup` / `portable` 挑选下载项）；
-- 正文不能空，否则用户看到的是空弹窗；
+- tag 必须和源码仓库的 `v1.2.1` 一致（客户端比较版本号时会自动忽略 `v`），同一版本的多平台共用这一个 tag；
+- 只传平台化的那两个附件，名字原样别改（客户端靠名字里的 `Setup` / `portable` 挑选下载项，平台前缀写在前面）；
+- 正文不能空、第一行要是平台与架构，否则用户看到的是空弹窗或不知道下哪个包；
 - 发布页不能勾选成草稿或预发布，否则客户端看不到更新。
 
 ## 发布后确认
 
-用浏览器打开 `https://api.github.com/repos/yantailor/BDMusic-releases/releases/latest`，检查三件事：
+用浏览器打开 `https://api.github.com/repos/yantailor/BDMusic-releases/releases/latest`，检查四件事：
 
 1. `tag_name` 是 `v1.2.1`；
-2. `body` 是你写的那段人话更新说明；
-3. `assets` 里有 `BD-Music-Setup-1.2.1.exe` 和 `BDMusic-1.2.1-Win64.exe`。
+2. `name` 是 `BD Music 1.2.1 (Windows)`；
+3. `body` 第一行是 `平台：Windows x64`，后面是你写的那段人话更新说明；
+4. `assets` 里有 `BD-Music-1.2.1-win-x64-Setup.exe` 和 `BD-Music-1.2.1-win-x64-portable.exe`。
 
 都对了，这次发版才算完成。
 
@@ -235,5 +256,6 @@ node .trae/skills/bdmusic-release/scripts/publish-release.mjs
 | 建 `.bdmusic` 目录报 `Access denied` | 正常：助手只能写项目目录和临时目录；按「第一次发版前」第 3 条自己手动建文件夹和文件 |
 | 发布提示「本机没有找到发布 token」 | 还没配 token；按第 6 步生成并存到 `%USERPROFILE%\.bdmusic\release-token`，然后重跑 |
 | 发布提示 401 / 403 | token 过期或权限不对（Contents 要 `Read and write`，仓库只选 `BDMusic-releases`）；重新生成一次并覆盖同一个文件，别反复重试 |
-| 发布提示已经有同名 Release | 不覆盖；到网页补传附件，或确认要重发就先删掉那个发布页 |
+| 发布时提示「已有 Release」 | 正常：同一版本多平台共用一个 tag。脚本会在那一页上补本平台的附件，同名附件跳过，不重复上传；标题会更新成 `BD Music 1.2.1 (Windows)` 这种带平台的样子 |
+| 发 mac 版提示「release/ 里没有 macOS 安装包」 | 先跑 `npm run build:mac`；脚本只认 `BD-Music-<版本>-mac-<arch>.dmg` 和 `.zip`，缺哪个会在报错里写明 |
 | 发布完客户端没提示更新 | 检查发布页是不是「最新」、tag 是否高于当前运行版本、正文是否为空、附件名是否正确 |
