@@ -109,14 +109,77 @@ node -v
 
 ## 第 6 步：上传到发布仓库（需要你明确说「发」）
 
-先确认上传工具是否可用。助手会检查 `gh`（GitHub 官方命令行工具）装没装、登录没登录：
+上传需要一个只有「发布仓库写权限」的令牌（token）。**令牌只存在这台电脑的一个文件里**，不进仓库、不进代码，助手也不会把它打印出来。
 
-- 没装：装一次（`winget install --id GitHub.cli`，或到 https://cli.github.com/ 下载），然后运行 `gh auth login` 走一遍浏览器授权；
-- 没登录或登录过期：运行 `gh auth login`。
+### 第一次发版前：在本机存一次 token
 
-**注意**：登录是这台电脑上做一次的事，凭据不要写进任何仓库或代码里。工具没准备好时助手只会告诉你缺什么，不会反复重试。
+这一步每台电脑只做一次。做完以后每次发版都不用再碰。
 
-### 方式 A：在网页上手动发布（没装 gh 也能用）
+**1）生成 token**：登录 GitHub → 点右上角头像 → **Settings** → 左侧菜单拉到最下面点 **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**。然后只改这三项，其余保持默认：
+
+| 项目 | 选什么 |
+| --- | --- |
+| Resource owner | `yantailor` |
+| Repository access | `Only select repositories`，只勾 `yantailor/BDMusic-releases`（**不要**勾源码仓库） |
+| Permissions → Repository permissions → `Contents` | **`Read and write`** |
+
+其它权限一律留 `No access`（`Metadata` 会自动变成只读，不用管）。点 **Generate token**，把屏幕上那串 `github_pat_` 开头的字符复制下来——**关掉页面就再也看不到了**。
+
+**2）存在哪里**：存到这个文件，它在你自己的用户目录里，不在项目文件夹里，永远不会被提交到仓库：
+
+```
+%USERPROFILE%\.bdmusic\release-token
+```
+
+文件里**只放 token 本身**，结尾可以有一个换行，但不要加引号、不要写 `token=` 之类的前缀、不要写成多行。
+
+**3）目录建不出来时，你自己手动建**：助手的运行环境只允许写项目文件夹和临时文件夹，让它建 `%USERPROFILE%\.bdmusic` 会报 `Access denied`，这时它会停下来把这几步交给你：
+
+1. 打开「资源管理器」，在地址栏输入 `%USERPROFILE%` 回车；
+2. 新建文件夹，命名 `.bdmusic`（**前面那个点是必须的**）；
+3. 进入 `.bdmusic`，新建文本文件，命名 `release-token`（把默认的 `.txt` 后缀去掉；看不到后缀的话，先在窗口上方「查看」里勾上「文件扩展名」）；
+4. 用记事本打开 `release-token`，粘贴 token，保存并关闭。
+
+**4）验证一下配好了没有**：让助手跑演练命令，它随时可以跑，不算发布：
+
+```powershell
+node .trae/skills/bdmusic-release/scripts/publish-release.mjs --dry-run
+```
+
+配好了会看到：版本号校验通过、`发布计划` 里列出 tag / 标题 / 正文多少字 / 两个 exe 各多大、`凭据来源：…\.bdmusic\release-token`（只显示来源，不显示 token）、最后 `✓ 演练完成`。没配或文件是空的，会以失败结束并把上面这套步骤再打印一遍——照着补上再跑一次即可。
+
+**5）以后要换 token（轮换）**：去 GitHub 那个 Fine-grained tokens 列表里把旧的 **Revoke** 掉，重新生成一个，覆盖到同一个 `release-token` 文件就完事，**不用改代码、不用重新打包**。另外提醒一句：token 一旦出现在聊天记录或截图里，配好之后就该轮换一次。
+
+> 兜底顺序：先看环境变量 `BDMUSIC_RELEASE_TOKEN`，再看上面这个文件。两者都没有时，助手只会把这段配置步骤再讲一遍然后停下，不会反复重试。
+
+> 红线：token 只待在这台电脑的这个文件里。不写进仓库、代码、更新说明、issue 或日志；不贴进聊天窗口、不截图；助手打印出来的只有「凭据来源」，不会出现 token 的任何一段。
+
+### 方式 A：让助手一条命令发布（推荐）
+
+1. 先演练一遍，不发任何请求，只核对要做的事：
+
+```powershell
+node .trae/skills/bdmusic-release/scripts/publish-release.mjs --dry-run
+```
+
+演练会打印：发布到哪个仓库、tag 是 `v1.2.1`、标题是什么、正文有多少字、两个 exe 各多大、凭据从哪里读到（只显示来源，不显示 token）。这一步不联网、不改任何东西，可以随便跑。
+
+2. 你说「发吧」之后，助手执行：
+
+```powershell
+node .trae/skills/bdmusic-release/scripts/publish-release.mjs
+```
+
+脚本会自己完成这些事：
+
+- 先跑版本号校验，`package.json`、`CHANGELOG.md`、最新 tag 三处不一致就直接中止；
+- 从 `CHANGELOG.md` 截取当前版本那一节，去掉标题行后当发布页正文；
+- 先查发布仓库里有没有同名的 `v1.2.1` 发布页：**有就停下并告诉你地址，不会覆盖**；
+- 创建发布页（tag `v1.2.1`、标题为版本号、不是草稿），再逐个上传两个 exe；文件是边读边传的，不会整包塞进内存。
+
+想换正文或换版本号时用参数：`--notes-file <文件路径>`、`--version 1.2.1`（版本号必须和 `package.json` 一致）。
+
+### 方式 B：在网页上手动发布（没有 token、不想用命令时）
 
 1. 打开 `https://github.com/yantailor/BDMusic-releases`，点右侧的 **Releases**，再点 **Draft a new release**；
 2. **Choose a tag** 里填 `v1.2.1`，然后点创建（这个 tag 是发布仓库自己的，和源码仓库那个同名即可）；
@@ -125,15 +188,24 @@ node -v
 5. **附件**：把 `release/BD-Music-Setup-1.2.1.exe` 和 `release/BDMusic-1.2.1-Win64.exe` 两个文件拖进附件区，等上传进度条跑完（文件大，耐心等）；
 6. 确认没有勾选 **Set as a pre-release**，点 **Publish release**。
 
-### 方式 B：用命令行发布（装了 gh 并用 `gh auth login` 登录过）
+要想每次都用网页，就不必配 token；配了 token 也不影响网页发布。
 
-助手一条命令建发布页并挂上两个附件：tag 用 `v1.2.1`，标题 `BD Music 1.2.1`，正文从一个临时文件读（正文内容是 CHANGELOG 顶部那一节整理后的版本），附件是上面两个 exe。发完临时文件会删掉，不进仓库。
+### 方式 C：用 gh 发布（备选，装了 gh 并由你本人登录过才可用）
 
-### 两种方式都要满足的硬要求
+`gh` 是 GitHub 官方命令行工具。**优先用方式 A 的 token 文件，gh 只是可选项。**
+
+这台电脑已经装好 `gh 2.108.0`，程序在 `C:\Users\徐国yan\AppData\Local\gh\bin\gh.exe`，也已经加进你的**用户级 PATH**（已经开着的旧终端窗口要关掉重开，才认得 `gh` 这个命令）。但它现在**还没有登录**（`gh auth status` 会提示 `You are not logged into any GitHub hosts`）。
+
+要用 gh 发布，需要**你本人**在终端里执行一次 `gh auth login`：选 GitHub.com → HTTPS → 按提示在浏览器里输入设备码授权。这是交互式登录，助手不能替你做，也不会把你的 token 偷偷塞给 gh。登录完让助手用一条命令建发布页并挂上两个附件。
+
+不想登录也完全不影响发版——按方式 A 配一次 token 文件就够了。
+
+### 几种方式都要满足的硬要求
 
 - tag 必须和源码仓库的 `v1.2.1` 一致（客户端比较版本号时会自动忽略 `v`）；
 - 只传这两个 exe，名字原样别改（客户端靠名字里的 `Setup` / `portable` 挑选下载项）；
-- 正文不能空，否则用户看到的是空弹窗。
+- 正文不能空，否则用户看到的是空弹窗；
+- 发布页不能勾选成草稿或预发布，否则客户端看不到更新。
 
 ## 发布后确认
 
@@ -158,5 +230,10 @@ node -v
 | 报错里有 `crypto.getRandomValues` | 用成了旧版 Node，重做「开始前」那一步 |
 | 版本号校验说 tag 不一致 | 正常，tag 还没打；打完 tag 再校验 |
 | 推送一直超时 | 先确认代理软件开着，再让助手换直连；都不行就等网络好了再推，别强行覆盖 |
-| `gh` 不是可用的命令 | 还没装 gh，装完再 `gh auth login` |
+| `gh` 不是可用的命令 | gh 只是备选，不影响发版；先关掉终端重开（PATH 才生效），还不行就用方式 A 的 token 文件 |
+| `gh` 提示没有登录 | 需要你本人执行 `gh auth login` 走一次浏览器授权，助手不能代做；也可以直接用方式 A |
+| 建 `.bdmusic` 目录报 `Access denied` | 正常：助手只能写项目目录和临时目录；按「第一次发版前」第 3 条自己手动建文件夹和文件 |
+| 发布提示「本机没有找到发布 token」 | 还没配 token；按第 6 步生成并存到 `%USERPROFILE%\.bdmusic\release-token`，然后重跑 |
+| 发布提示 401 / 403 | token 过期或权限不对（Contents 要 `Read and write`，仓库只选 `BDMusic-releases`）；重新生成一次并覆盖同一个文件，别反复重试 |
+| 发布提示已经有同名 Release | 不覆盖；到网页补传附件，或确认要重发就先删掉那个发布页 |
 | 发布完客户端没提示更新 | 检查发布页是不是「最新」、tag 是否高于当前运行版本、正文是否为空、附件名是否正确 |

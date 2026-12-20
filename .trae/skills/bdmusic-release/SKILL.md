@@ -12,7 +12,7 @@ description: Run the BD Music release flow, from version bump and tag to local p
 3. **Release 攒批发布**：一个安装包约 70 MB，不要每个版本都往 release 仓库传。平时只做「提交 + 改版本 + tag + 本地打包」，等用户说「发吧」再一次性发。
 4. **用户说「发版」不等于同意发布到 release 仓库。** 只有看到明确的「发 / 可以发 / 发吧」才算发布授权；在此之前最多做到本地打包那一步，然后停下来复述「已就绪，等你确认发布」。
 5. **禁止 force push**，禁止改写远端历史。
-6. 没有发布凭据时**只告知、不重试**；token 一律不进仓库、不进代码、不写进文档。
+6. 没有发布凭据时**只告知、不重试**；token 只从本机 `%USERPROFILE%\.bdmusic\release-token`（或环境变量 `BDMUSIC_RELEASE_TOKEN`）读取，一律不进仓库、不进代码、不写进文档、不打印。
 
 「发版」这个词的边界：它允许你开始走准备流程（检查、质量门、改版本、打 tag、本地打包），但升版本号与打 tag 本身仍属于第 1 条要问的三件事，所以在动手前用一句话确认（这两项可以一起确认）；这次确认**不包含**发布 Release 的授权。
 
@@ -21,7 +21,7 @@ description: Run the BD Music release flow, from version bump and tag to local p
 | 仓库 | 放什么 | 谁推 |
 | --- | --- | --- |
 | `yantailor/BDMusic`（`origin`） | 源码、tag、CHANGELOG | `git push` |
-| `yantailor/BDMusic-releases` | Release 正文 + 安装包附件 | `gh release create` 或网页 |
+| `yantailor/BDMusic-releases` | Release 正文 + 安装包附件 | `publish-release.mjs`（或 gh / 网页手动） |
 
 客户端 `src/main/update.ts` 读 release 仓库最新 Release 的 `tag_name`、`body`、`assets`：`body` 原样当更新提示显示，`assets` 优先取名字含 `Setup` 的 exe，其次含 `portable` 的 exe。所以正文要写成人话，附件名不能乱改。
 
@@ -150,20 +150,111 @@ npm run build:win
 
 ## 第 6 步：发布 Release（需用户明确的「发 / 可以发 / 发吧」）
 
-### 认证前提
+### 发布凭据的首次配置（每台机器做一次，照着做即可）
 
-```powershell
-gh --version
-gh auth status
+脚本按顺序取 token，取到第一个有效值就用：
+
+1. 环境变量 `BDMUSIC_RELEASE_TOKEN`；
+2. 文件 `%USERPROFILE%\.bdmusic\release-token`（在 Windows 上就等于 `~/.bdmusic/release-token`）。
+
+#### 1. token 生成
+
+GitHub → 头像菜单 → **Settings** → 左侧最下 **Developer settings** → **Personal access tokens** → **Fine-grained tokens** → **Generate new token**。三项选对，其余默认：
+
+| 项目 | 选什么 |
+| --- | --- |
+| Resource owner | `yantailor` |
+| Repository access | `Only select repositories`，只勾 `yantailor/BDMusic-releases`（**不要**勾源码仓库 `BDMusic`） |
+| Permissions → Repository permissions → `Contents` | **`Read and write`** |
+
+其它权限一律留 `No access`（`Metadata` 会自动是只读，不用动）。点 **Generate token**，把屏幕上那串 `github_pat_` 开头的字符串复制下来——页面关掉就再也看不到。
+
+#### 2. token 保存位置
+
+```
+%USERPROFILE%\.bdmusic\release-token
 ```
 
-- `gh` 不存在 → 告诉用户先装（`winget install --id GitHub.cli`，或 https://cli.github.com/），装完 `gh auth login` 一次。
-- 未登录 / token 失效 → 告诉用户 `gh auth login`，**不要在没有凭据时反复重试**，也不要把 token 写进仓库或代码。
-- 本机 2026-12-20 实测：`gh` 未安装，必须先装再登录。没有 `gh` 时改走网页手动发布，步骤见 [docs/release.md](../../../docs/release.md)。
+文件里**只放 token 本身**：允许结尾有一个换行，不要引号、不要 `token=` 前缀、不要多行。这个路径在仓库之外，永远不进版本管理。
+
+#### 3. 目录建不出来时（交给用户手动做）
+
+agent 的沙箱只允许写项目目录和临时目录，建 `%USERPROFILE%\.bdmusic` 会报 `Access denied`。这时**不要反复重试，也不要把 token 改存到项目目录里**，把下面几步原样转给用户，由用户手动完成：
+
+1. 打开「资源管理器」，在地址栏输入 `%USERPROFILE%` 回车；
+2. 新建文件夹，命名 `.bdmusic`（**带前导点**）；
+3. 进入 `.bdmusic`，新建文本文件，命名 `release-token`（去掉默认的 `.txt` 后缀；看不到后缀时先在「查看」里勾上「文件扩展名」）；
+4. 用记事本打开 `release-token`，粘贴 token，保存并关闭。
+
+用户做完后助手只做验证，**不用 `Get-Content` 打印内容**：
+
+```powershell
+Test-Path "$env:USERPROFILE\.bdmusic\release-token"   # 期望 True
+```
+
+#### 4. 验证（`--dry-run` 随时可以跑，不算发布）
+
+```powershell
+node .trae/skills/bdmusic-release/scripts/publish-release.mjs --dry-run
+```
+
+期望看到：
+
+- `→ 校验版本号（scripts/version-check.mjs）` 之后没有报错（版本号三处一致）；
+- `发布计划` 段里 tag、标题、`正文 xxx 字符`、两个 exe 的文件名与体积都在；
+- `凭据来源：环境变量 BDMUSIC_RELEASE_TOKEN` 或 `凭据来源：<用户目录>\.bdmusic\release-token`（只显示来源，不含 token 任何片段）；
+- `✓ 演练完成`，退出码 **0**。
+
+缺 token、文件为空、文件里混进空格或换行时，退出码 **1**，并打印生成步骤与保存命令。把这段提示原样转给用户，**不重试**。
+
+#### 5. token 轮换
+
+1. GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens，找到旧 token → **Revoke**；
+2. 按第 1 节重新生成一个；
+3. 用新 token 覆盖同一个文件 `%USERPROFILE%\.bdmusic\release-token`。
+
+不需要改代码、不需要重新打包（环境变量方案同理，只换变量值）。**token 一旦出现在聊天记录或截图里，配置完成后就轮换一次。**
+
+#### 6. `gh` 作为备选（可选，不装也能发）
+
+本机已装 `gh 2.108.0`：`C:\Users\徐国yan\AppData\Local\gh\bin\gh.exe`，已加入**用户级 PATH**（旧终端要重开一次才认 `gh` 这个命令），当前**未登录**（`gh auth status` 报 `You are not logged into any GitHub hosts`）。
+
+改用 gh 发布，必须**用户本人**在终端执行 `gh auth login`（GitHub.com → HTTPS → 浏览器 device code 授权）；agent 不能代做交互登录，也不要把 token 偷偷喂给 gh。
+
+**优先用 token 文件方案，gh 是可选项。**
+
+#### 7. 红线
+
+- token 不写进仓库、代码、CHANGELOG、issue、提交信息或任何日志；
+- 不贴进聊天窗口、不截图、不用 `Get-Content` / `echo` 打印；
+- 脚本输出只允许显示「凭据来源」，不允许出现 token 的任何片段（前缀也不行）；
+- 缺 token、401、403 时：把生成步骤告诉用户然后停下，**不重试、不换其他仓库硬发**。
 
 ### 发 Release
 
-正文取 `CHANGELOG.md` 顶部那一节：去掉 `## [版本]` 标题行和文末链接定义，保留四类小标题与条目，可补一句面向用户的开场白。客户端按纯文本渲染，别依赖表格、图片、Markdown 花活。
+```powershell
+# 1. 先演练：不发任何请求，只核对版本一致性、tag、标题、正文长度、两个 exe 的大小、凭据来源
+node .trae/skills/bdmusic-release/scripts/publish-release.mjs --dry-run
+
+# 2. 用户明确说「发 / 可以发 / 发吧」之后才执行
+node .trae/skills/bdmusic-release/scripts/publish-release.mjs
+```
+
+脚本（`scripts/publish-release.mjs`）的顺序是：跑 `scripts/version-check.mjs`（不一致直接中止）→ 从 `CHANGELOG.md` 截当前版本那一节当正文（去掉标题行和文末链接定义）→ `GET /releases/tags/v<version>` 查重（已存在就停下并给出地址，**不覆盖**）→ `POST /repos/yantailor/BDMusic-releases/releases`（`tag_name` 为 `v<version>`、`name` 为版本号、`draft: false`）→ 用返回的 `upload_url` 逐个流式上传 `BD-Music-Setup-<version>.exe` 与 `BDMusic-<version>-Win64.exe`（`Content-Type: application/octet-stream`，不整包读进内存）。
+
+正文会原样进客户端的更新弹窗，**客户端按纯文本渲染**，别在 CHANGELOG 那一节里放表格、图片、折叠块这类花样。
+
+参数：
+
+| 参数 | 作用 |
+| --- | --- |
+| `--dry-run` | 只打印将创建的 tag、标题、正文长度、附件大小和凭据来源，不发任何请求 |
+| `--version <x.y.z>` | 指定版本（默认读 `package.json`，且必须与 `package.json` 一致） |
+| `--notes-file <path>` | 正文文件（默认从 CHANGELOG 截取；文件放系统临时目录，不要放进仓库） |
+
+`publish-release.mjs` 只在用户明确同意发布后才执行；`--dry-run` 不算发布，随时可以跑。
+
+`gh` 备选（仅当用户本人已经 `gh auth login` 过；先按本节第 6 小节确认 `gh auth status` 不是 `You are not logged into any GitHub hosts`）：
 
 ```powershell
 # 1. 把正文写到系统临时目录（不要放进仓库）
@@ -181,6 +272,8 @@ gh release create v1.2.1 `
 Remove-Item "$env:TEMP\bdmusic-notes-1.2.1.md"
 ```
 
+没有 token 也没有 gh 时，改走网页手动发布，步骤见 [docs/release.md](../../../docs/release.md)。
+
 **校验点**：
 
 ```powershell
@@ -197,5 +290,9 @@ curl.exe -s -H "User-Agent: BD-Music/1.2.1" https://api.github.com/repos/yantail
 | `npm run version:check` 报 tag 不一致 | 正常：tag 还没打；打完 tag 重跑 |
 | 推送超时 / 连不上 | 先看代理端口，再直连，最后 `http.curloptResolve`；三步都不行就报给用户 |
 | 打包产物缺某个 exe | 看 `release/builder-debug.yml`；重跑 `npm run build:win`，别手改 `electron-builder.yml` 里的命名 |
-| `gh: command not found` / 认证失败 | 装 gh + `gh auth login` 一次；不重试、不写 token |
+| 发布时提示「本机没有找到发布 token」 | 正常，按第 6 步配置凭据；若建目录报 `Access denied`，把「交给用户手动做」那四步原样转给用户，脚本不会重试 |
+| 发布返回 401 / 403 | token 过期或权限不对（Contents 要 Read and write、仓库只选 `BDMusic-releases`）；重新生成后停下问用户，别反复试 |
+| 发布提示「已经有 v1.2.1 的 Release」 | 脚本不覆盖；到网页补传附件，或确认要重发就先删掉那个 Release |
+| `gh: command not found` | gh 只是备选；先重开终端（用户级 PATH 才生效），仍不行就直接用 token 文件方案 |
+| `gh` 提示未登录 | `gh auth login` 必须用户本人做（浏览器授权），agent 不能代做；不要因此卡住发版，改用 token 方案 |
 | 发布后客户端没提示更新 | 检查 release 仓库该 Release 是否 latest、`tag_name` 是否严格大于运行版本、正文是否为空 |
