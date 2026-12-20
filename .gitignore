@@ -45,5 +45,7 @@ screenshots/
 
 # 运行时数据 / 本地缓存（体积大，不入库）
 cache/
-.trae/
+.trae/*
+# 项目级 skill 跟着仓库走，需要进版本管理
+!.trae/skills/
 .trae-monitor/
