@@ -23,6 +23,8 @@ export type {
   TasteProfile
 } from '../../main/music/types'
 
+export type { FeedbackConfigInfo, FeedbackResult } from '../../main/feedback'
+
 export interface LyricLine {
   time: number
   text: string

@@ -1,0 +1,550 @@
+/* ==========================================================================
+   主题背景层
+   最底层铺奶娃插画，上面盖一层跟随主题的遮罩，保证面板与文字对比度。
+   ========================================================================== */
+
+html {
+  /* 背景底色：与深色主题的外壳渐变同源，插画叠在其上 */
+  --bg-layer:
+    radial-gradient(1000px 680px at 80% 78%, rgba(120, 92, 40, 0.45), transparent 62%),
+    radial-gradient(900px 620px at 10% -8%, rgba(48, 104, 220, 0.42), transparent 60%),
+    linear-gradient(158deg, #0b1a44 0%, #0a1434 46%, #050a1c 100%);
+  /* 遮罩：左侧更实（文字区），右下略透（露角色） */
+  --bg-scrim:
+    linear-gradient(
+      92deg,
+      rgba(4, 9, 22, 0.9) 0%,
+      rgba(4, 9, 22, 0.8) 40%,
+      rgba(4, 9, 22, 0.48) 72%,
+      rgba(4, 9, 22, 0.62) 100%
+    ),
+    linear-gradient(180deg, rgba(4, 9, 22, 0.66) 0%, rgba(4, 9, 22, 0.22) 46%, rgba(3, 7, 18, 0.6) 100%);
+}
+
+html[data-theme='light'] {
+  --bg-layer:
+    radial-gradient(1000px 680px at 80% 78%, rgba(255, 196, 96, 0.32), transparent 62%),
+    radial-gradient(900px 620px at 8% -8%, rgba(122, 166, 255, 0.34), transparent 60%),
+    linear-gradient(158deg, #f8faff 0%, #eef3fc 46%, #e5ecf9 100%);
+  --bg-scrim:
+    linear-gradient(
+      92deg,
+      rgba(247, 250, 255, 0.93) 0%,
+      rgba(247, 250, 255, 0.83) 42%,
+      rgba(247, 250, 255, 0.36) 74%,
+      rgba(247, 250, 255, 0.5) 100%
+    ),
+    linear-gradient(180deg, rgba(247, 250, 255, 0.62) 0%, rgba(240, 245, 253, 0.3) 48%, rgba(232, 239, 250, 0.6) 100%);
+}
+
+html[data-theme='skeuo'] {
+  --bg-layer:
+    radial-gradient(940px 620px at 82% 80%, rgba(255, 150, 96, 0.14), transparent 62%),
+    radial-gradient(1100px 700px at 8% -10%, rgba(255, 255, 255, 0.06), transparent 60%),
+    linear-gradient(172deg, #161618 0%, #0e0e10 44%, #08080a 100%);
+  --bg-scrim:
+    linear-gradient(
+      92deg,
+      rgba(8, 8, 10, 0.9) 0%,
+      rgba(8, 8, 10, 0.74) 42%,
+      rgba(8, 8, 10, 0.34) 76%,
+      rgba(8, 8, 10, 0.52) 100%
+    ),
+    linear-gradient(180deg, rgba(8, 8, 10, 0.58) 0%, rgba(8, 8, 10, 0.16) 48%, rgba(6, 6, 8, 0.58) 100%);
+}
+
+.app-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--bg-layer);
+}
+
+html[data-bg='none'] .app-bg {
+  display: none;
+}
+
+.app-bg-art {
+  position: absolute;
+  inset: 0;
+  animation: bg-in 0.45s ease both;
+}
+
+.app-bg-art > svg {
+  display: block;
+  position: absolute;
+  right: 0;
+  bottom: 84px;
+  width: 60%;
+  height: 60%;
+}
+
+html[data-theme='light'] .app-bg-art {
+  opacity: 0.92;
+}
+
+/* 自定义背景图：原图分辨率低，用模糊 + 主题压暗保证观感 */
+.app-bg-photo {
+  position: absolute;
+  inset: -8%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(28px) saturate(1.05) brightness(0.8);
+  transform: scale(1.02);
+}
+
+html[data-theme='light'] .app-bg-photo {
+  filter: blur(28px) saturate(1.02) brightness(1);
+}
+
+html[data-theme='skeuo'] .app-bg-photo {
+  filter: blur(28px) saturate(1.05) brightness(0.72);
+}
+
+/* 内置原图预设：模糊底提供环境色 + 清晰主体羽化边缘，主体不超过原图 1.5 倍 */
+.app-bg-ambient {
+  position: absolute;
+  inset: -12%;
+  width: 124%;
+  height: 124%;
+  object-fit: cover;
+  filter: blur(46px) saturate(1.12) brightness(0.98);
+  opacity: 0.95;
+}
+
+html[data-theme='light'] .app-bg-ambient {
+  filter: blur(46px) saturate(1.04) brightness(1.12);
+  opacity: 0.9;
+}
+
+html[data-theme='skeuo'] .app-bg-ambient {
+  filter: blur(46px) saturate(1.1) brightness(0.9);
+}
+
+.app-bg-subject-wrap {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.app-bg-subject-stack {
+  position: absolute;
+  aspect-ratio: auto;
+}
+
+.app-bg-subject-wrap.is-center .app-bg-subject-stack {
+  left: 50%;
+  bottom: 104px;
+  transform: translateX(-50%);
+}
+
+.app-bg-subject-wrap.is-right .app-bg-subject-stack {
+  right: 5%;
+  bottom: 104px;
+}
+
+.app-bg-subject-wrap.is-left .app-bg-subject-stack {
+  left: 13%;
+  top: 48%;
+  transform: translateY(-50%);
+}
+
+.app-bg-halo {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 280%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  filter: blur(26px);
+  opacity: 0.55;
+}
+
+html[data-theme='light'] .app-bg-halo {
+  opacity: 0.32;
+}
+
+.app-bg-subject {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: auto;
+  filter: none;
+  mask-image: radial-gradient(72% 72% at 50% 50%, #000 58%, transparent 94%);
+  -webkit-mask-image: radial-gradient(72% 72% at 50% 50%, #000 58%, transparent 94%);
+}
+
+/* ---------- 插画道具：浅色主题换成雾蓝，避免大块深色压住浅底 ---------- */
+
+.bg-prop {
+  fill: #1e2334;
+}
+
+.bg-prop-2 {
+  fill: #2a3046;
+}
+
+.bg-prop-3 {
+  fill: #151a28;
+}
+
+.bg-disc {
+  fill: #141824;
+}
+
+.bg-disc-ring {
+  stroke: rgba(255, 255, 255, 0.08);
+}
+
+.bg-knob {
+  fill: #3d465f;
+}
+
+.bg-bed {
+  fill: #2b3150;
+}
+
+.bg-blanket {
+  fill: #3f4a72;
+}
+
+.bg-stitch {
+  stroke: rgba(255, 255, 255, 0.09);
+}
+
+html[data-theme='light'] .bg-prop {
+  fill: #c8d5ee;
+}
+
+html[data-theme='light'] .bg-prop-2 {
+  fill: #dde6f6;
+}
+
+html[data-theme='light'] .bg-prop-3 {
+  fill: #bccbe6;
+}
+
+html[data-theme='light'] .bg-disc {
+  fill: #b6c5e3;
+}
+
+html[data-theme='light'] .bg-disc-ring {
+  stroke: rgba(30, 60, 120, 0.18);
+}
+
+html[data-theme='light'] .bg-knob {
+  fill: #a9b8d8;
+}
+
+html[data-theme='light'] .bg-bed {
+  fill: #d5dff2;
+}
+
+html[data-theme='light'] .bg-blanket {
+  fill: #c6d4ee;
+}
+
+html[data-theme='light'] .bg-stitch {
+  stroke: rgba(30, 60, 120, 0.14);
+}
+
+.app-bg-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-scrim);
+}
+
+@keyframes bg-in {
+  from {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ---------- 极轻量动效：只动 transform / opacity ---------- */
+
+.bg-float {
+  animation: bg-float 9s ease-in-out infinite;
+}
+
+.bg-float-slow {
+  animation: bg-float-slow 13s ease-in-out infinite;
+}
+
+.bg-tear {
+  animation: bg-tear 3.6s ease-in-out infinite;
+}
+
+.bg-zzz {
+  animation: bg-zzz 5.2s ease-in-out infinite;
+}
+
+.bg-zzz-late {
+  animation: bg-zzz 5.2s ease-in-out 1.7s infinite;
+}
+
+.bg-zzz-slow {
+  animation: bg-zzz 5.2s ease-in-out 3.4s infinite;
+}
+
+@keyframes bg-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-16px);
+  }
+}
+
+@keyframes bg-float-slow {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-22px) rotate(3deg);
+  }
+}
+
+@keyframes bg-tear {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateY(7px);
+    opacity: 1;
+  }
+}
+
+@keyframes bg-zzz {
+  0% {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  40% {
+    opacity: 0.6;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-26px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-bg *,
+  .bg-thumb * {
+    animation: none !important;
+  }
+}
+
+/* ---------- 设置页：背景选择 ---------- */
+
+.bg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
+  gap: 12px;
+  padding: 16px 0 18px;
+}
+
+.bg-position-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 0 6px;
+}
+
+.bg-position-label {
+  font-size: 12px;
+  color: var(--muted-2);
+}
+
+.bg-position-pills {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(var(--overlay-rgb), 0.05);
+  border: 1px solid rgba(var(--line-rgb), 0.14);
+}
+
+.bg-position-pill {
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.bg-position-pill:hover {
+  color: var(--text);
+  background: rgba(var(--overlay-rgb), 0.07);
+}
+
+.bg-position-pill.is-active {
+  background: rgba(75, 141, 255, 0.2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px rgba(75, 141, 255, 0.55);
+}
+
+.bg-position-tip {
+  font-size: 11px;
+  color: var(--muted-2);
+}
+
+.bg-option {
+  display: block;
+  width: 100%;
+  padding: 8px 8px 10px;
+  border-radius: 14px;
+  text-align: left;
+  background: rgba(var(--overlay-rgb), 0.04);
+  border: 1px solid var(--line-soft, rgba(var(--line-rgb), 0.12));
+  transition:
+    transform 0.16s ease,
+    border-color 0.16s ease,
+    background 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.bg-option:hover {
+  transform: translateY(-2px);
+  border-color: rgba(var(--line-rgb), 0.3);
+  background: rgba(var(--overlay-rgb), 0.07);
+}
+
+.bg-option.is-active {
+  border-color: rgba(75, 141, 255, 0.72);
+  background: rgba(75, 141, 255, 0.12);
+  box-shadow: 0 10px 26px rgba(30, 70, 160, 0.24);
+}
+
+.bg-thumb {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-layer);
+  border: 1px solid rgba(var(--line-rgb), 0.1);
+}
+
+.bg-thumb-art {
+  position: absolute;
+  inset: 0;
+}
+
+.bg-thumb-art > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.bg-thumb-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-scrim);
+  opacity: 0.6;
+}
+
+.bg-thumb-none {
+  background:
+    radial-gradient(70% 90% at 20% 0%, rgba(96, 140, 255, 0.35), transparent 70%),
+    var(--bg-layer);
+}
+
+.bg-thumb-none::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    135deg,
+    rgba(var(--overlay-rgb), 0.06) 0 6px,
+    transparent 6px 12px
+  );
+  opacity: 0.7;
+}
+
+.bg-thumb-photo {
+  position: absolute;
+  inset: -10%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(9px) brightness(0.9);
+}
+
+.bg-thumb-preset {
+  position: absolute;
+  inset: 0;
+  background-size: contain;
+  background-position: bottom center;
+  background-repeat: no-repeat;
+  filter: blur(0.5px);
+}
+
+/* 原图缩略图改为 <img loading="lazy">：延迟解码，尺寸与构图与原来的背景图一致 */
+img.bg-thumb-preset {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: bottom center;
+}
+
+.bg-thumb-empty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 5px;
+  color: var(--muted-2);
+  font-size: 11px;
+  background: rgba(var(--overlay-rgb), 0.03);
+  border: 1px dashed rgba(var(--line-rgb), 0.3);
+  box-shadow: none;
+}
+
+.bg-option-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 9px;
+  padding: 0 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bg-option-check {
+  color: var(--blue-2);
+  display: inline-flex;
+}
+
+.bg-option-hint {
+  display: block;
+  margin-top: 2px;
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted-2);
+}
+
+.bg-thumb .bg-float,
+.bg-thumb .bg-float-slow,
+.bg-thumb .bg-tear,
+.bg-thumb .bg-zzz,
+.bg-thumb .bg-zzz-late,
+.bg-thumb .bg-zzz-slow {
+  animation: none;
+}

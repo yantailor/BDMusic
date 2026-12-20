@@ -1,5 +1,14 @@
 import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
+import {
+  SHORTCUT_DEFS,
+  comboLabel,
+  defaultShortcuts,
+  persistShortcuts,
+  readShortcuts,
+  type ShortcutId,
+  type ShortcutMap
+} from './shortcuts'
 import type { LyricLine, Song, TasteProfile } from './types'
 
 export type PageName =
@@ -53,22 +62,109 @@ export interface Stats {
 
 export type PlayMode = 'order' | 'shuffle' | 'single'
 
-export type ThemeName = 'dark' | 'skeuo'
+export type ThemeName = 'dark' | 'light' | 'skeuo'
+
+export type BackgroundId =
+  | 'none'
+  | 'dj'
+  | 'sleep'
+  | 'sign'
+  | 'cry'
+  | 'photo1'
+  | 'photo2'
+  | 'photo3'
+  | 'photo4'
+  | 'custom'
+
+export type PhotoPosition = 'center' | 'right' | 'left'
 
 const THEME_KEY = 'bd-theme'
+const THEME_ORDER: ThemeName[] = ['dark', 'light', 'skeuo']
+const BACKGROUND_KEY = 'bd-background'
+const PHOTO_POSITION_KEY = 'bd-photo-position'
+const BACKGROUND_IDS: BackgroundId[] = [
+  'none',
+  'dj',
+  'sleep',
+  'sign',
+  'cry',
+  'photo1',
+  'photo2',
+  'photo3',
+  'photo4',
+  'custom'
+]
+
+function parseTheme(value: unknown): ThemeName | null {
+  return value === 'dark' || value === 'light' || value === 'skeuo' ? value : null
+}
+
+function parseBackground(value: unknown): BackgroundId | null {
+  return BACKGROUND_IDS.includes(value as BackgroundId) ? (value as BackgroundId) : null
+}
 
 export function readTheme(): ThemeName {
   try {
-    return localStorage.getItem(THEME_KEY) === 'skeuo' ? 'skeuo' : 'dark'
+    return parseTheme(localStorage.getItem(THEME_KEY)) || 'dark'
   } catch {
     return 'dark'
   }
 }
 
+export function readBackground(): BackgroundId {
+  try {
+    return parseBackground(localStorage.getItem(BACKGROUND_KEY)) || 'none'
+  } catch {
+    return 'none'
+  }
+}
+
+export function readPhotoPosition(): PhotoPosition {
+  try {
+    const value = localStorage.getItem(PHOTO_POSITION_KEY)
+    return value === 'center' || value === 'right' || value === 'left' ? value : 'center'
+  } catch {
+    return 'center'
+  }
+}
+
+/**
+ * 主题样式按需加载：深色主题就是 styles.css 的默认变量，浅色 / 拟物各是一个 CSS 分块。
+ * 只有切到对应主题时才下载并解析，启动时不再一次性加载三套主题的全部规则。
+ */
+const themeCssLoaders: Record<ThemeName, (() => Promise<unknown>) | null> = {
+  dark: null,
+  light: () => import('./theme-light.css'),
+  skeuo: () => import('./theme-skeuo.css')
+}
+const themeCssPending = new Map<ThemeName, Promise<void>>()
+
+export function ensureThemeStyles(theme: ThemeName): Promise<void> {
+  const loader = themeCssLoaders[theme]
+  if (!loader) return Promise.resolve()
+  const existing = themeCssPending.get(theme)
+  if (existing) return existing
+  const task = loader()
+    .then(() => undefined)
+    .catch(() => undefined)
+  themeCssPending.set(theme, task)
+  return task
+}
+
 export function applyTheme(theme: ThemeName): void {
   document.documentElement.dataset.theme = theme
+  void ensureThemeStyles(theme)
   try {
     localStorage.setItem(THEME_KEY, theme)
+  } catch {
+    /* 存储不可用时仅切换当前会话 */
+  }
+}
+
+export function applyBackground(background: BackgroundId): void {
+  document.documentElement.dataset.bg = background
+  try {
+    localStorage.setItem(BACKGROUND_KEY, background)
   } catch {
     /* 存储不可用时仅切换当前会话 */
   }
@@ -79,6 +175,15 @@ interface AppState {
   setTheme: (theme: ThemeName) => void
   toggleTheme: () => void
 
+  background: BackgroundId
+  setBackground: (background: BackgroundId) => void
+  /** 原图预设的摆放位置 */
+  photoPosition: PhotoPosition
+  setPhotoPosition: (position: PhotoPosition) => void
+  /** 用户自选背景图（压缩后的 data URL），空字符串表示尚未选择 */
+  customBackground: string
+  setCustomBackground: (dataUrl: string) => void
+
   navStack: Route[]
   navIndex: number
   navigate: (route: Route, replace?: boolean) => void
@@ -87,6 +192,9 @@ interface AppState {
 
   username: string
   setUsername: (name: string) => void
+  /** 自定义头像，存为压缩后的 data URL；空字符串表示用默认图标 */
+  avatar: string
+  setAvatar: (dataUrl: string) => void
 
   likes: Song[]
   playlists: LocalPlaylist[]
@@ -141,6 +249,10 @@ interface AppState {
   setLyrics: (lines: LyricLine[], raw: string) => void
   setLyricLoading: (value: boolean) => void
 
+  shortcuts: ShortcutMap
+  setShortcut: (id: ShortcutId, combo: string) => boolean
+  resetShortcuts: () => void
+
   toast: { id: number; text: string } | null
   showToast: (text: string) => void
 }
@@ -153,6 +265,15 @@ export const USERNAME_MAX = 16
 export function sanitizeUsername(value: unknown): string {
   if (typeof value !== 'string') return ''
   return value.replace(/\s+/g, ' ').trim().slice(0, USERNAME_MAX)
+}
+
+/** 头像只接受压缩后的图片 data URL，超长内容直接丢弃，避免把 library.json 撑爆 */
+export const AVATAR_MAX_CHARS = 400_000
+
+export function sanitizeAvatar(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  if (!/^data:image\/(png|jpeg|webp);base64,/.test(value)) return ''
+  return value.length <= AVATAR_MAX_CHARS ? value : ''
 }
 
 const initialVolume = (() => {
@@ -220,14 +341,37 @@ export const useAppStore = create<AppState>()(
 
     theme: readTheme(),
     setTheme: (theme) => {
-      applyTheme(theme)
-      set({ theme })
+      if (get().theme === theme) return
+      // 先等对应主题样式就绪再切，避免切换瞬间出现一帧无主题样式的界面
+      void ensureThemeStyles(theme).then(() => {
+        applyTheme(theme)
+        set({ theme })
+      })
     },
     toggleTheme: () => {
-      const next: ThemeName = get().theme === 'skeuo' ? 'dark' : 'skeuo'
-      applyTheme(next)
-      set({ theme: next })
+      const current = THEME_ORDER.indexOf(get().theme)
+      const next = THEME_ORDER[(current + 1) % THEME_ORDER.length]
+      get().setTheme(next)
     },
+
+    background: readBackground(),
+    setBackground: (background) => {
+      applyBackground(background)
+      set({ background })
+    },
+
+    photoPosition: readPhotoPosition(),
+    setPhotoPosition: (photoPosition) => {
+      try {
+        localStorage.setItem(PHOTO_POSITION_KEY, photoPosition)
+      } catch {
+        /* 存储不可用时仅切换当前会话 */
+      }
+      set({ photoPosition })
+    },
+
+    customBackground: '',
+    setCustomBackground: (dataUrl) => set({ customBackground: dataUrl }),
 
     username: '',
     setUsername: (name) => {
@@ -237,6 +381,14 @@ export const useAppStore = create<AppState>()(
       get().showToast(next ? `昵称已改为「${next}」` : `昵称已恢复为「${DEFAULT_USERNAME}」`)
     },
 
+    avatar: '',
+    setAvatar: (dataUrl) => {
+      const next = sanitizeAvatar(dataUrl)
+      if (get().avatar === next) return
+      set({ avatar: next })
+      get().showToast(next ? '头像已更新' : '已恢复默认头像')
+    },
+
     likes: [],
     playlists: [],
     history: [],
@@ -244,7 +396,7 @@ export const useAppStore = create<AppState>()(
     hydrated: false,
     hydrateLibrary: (data) => {
       const raw = (data || {}) as any
-      const storedTheme: ThemeName | null = raw.theme === 'skeuo' ? 'skeuo' : raw.theme === 'dark' ? 'dark' : null
+      const storedTheme = parseTheme(raw.theme)
       if (storedTheme) applyTheme(storedTheme)
       const playlists: LocalPlaylist[] = Array.isArray(raw.playlists)
         ? raw.playlists
@@ -258,6 +410,7 @@ export const useAppStore = create<AppState>()(
         : []
       set({
         username: sanitizeUsername(raw.username),
+        avatar: sanitizeAvatar(raw.avatar),
         likes: sanitizeSongs(raw.likes),
         playlists,
         history: sanitizeSongs(raw.history).slice(0, 200),
@@ -451,6 +604,29 @@ export const useAppStore = create<AppState>()(
     setShowNowPlaying: (value) => set({ showNowPlaying: value }),
     setLyrics: (lines, raw) => set({ lyrics: lines, lyricsRaw: raw }),
     setLyricLoading: (value) => set({ lyricLoading: value }),
+
+    shortcuts: readShortcuts(),
+    setShortcut: (id, combo) => {
+      const state = get()
+      const conflict = SHORTCUT_DEFS.find((def) => def.id !== id && state.shortcuts[def.id] === combo)
+      if (conflict) {
+        state.showToast(`该快捷键已被「${conflict.label}」占用`)
+        return false
+      }
+      if (state.shortcuts[id] === combo) return true
+      const shortcuts = { ...state.shortcuts, [id]: combo }
+      persistShortcuts(shortcuts)
+      set({ shortcuts })
+      const def = SHORTCUT_DEFS.find((item) => item.id === id)
+      state.showToast(`「${def?.label || '快捷键'}」已设为 ${comboLabel(combo)}`)
+      return true
+    },
+    resetShortcuts: () => {
+      const shortcuts = defaultShortcuts()
+      persistShortcuts(shortcuts)
+      set({ shortcuts })
+      get().showToast('音乐快捷键已恢复默认')
+    },
 
     toast: null,
     showToast: (text) => {

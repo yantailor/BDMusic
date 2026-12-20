@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Gem, Minus, Moon, Search, Square, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Gem, Minus, Moon, Search, Square, Sun, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../store'
 import { cn } from '../utils'
@@ -116,6 +116,15 @@ export default function TopBar() {
           >
             <Moon size={13} />
             <span>深色</span>
+          </button>
+          <button
+            className={cn('theme-option', theme === 'light' && 'is-active')}
+            onClick={() => setTheme('light')}
+            title="晨雾蓝 · 浅色主题"
+            aria-pressed={theme === 'light'}
+          >
+            <Sun size={13} />
+            <span>浅色</span>
           </button>
           <button
             className={cn('theme-option', theme === 'skeuo' && 'is-active')}

@@ -5,7 +5,8 @@ import Sidebar from './components/Sidebar'
 import Toast from './components/Toast'
 import TopBar from './components/TopBar'
 import NowPlaying from './components/NowPlaying'
-import { initPlayer, togglePlay } from './player'
+import { adjustVolume, advance, initPlayer, previous, toggleMute, togglePlay } from './player'
+import { SHORTCUT_DEFS, isCapturingShortcut, matchCombo } from './shortcuts'
 import { useAppStore } from './store'
 import HomePage from './pages/Home'
 import ForYouPage from './pages/ForYou'
@@ -20,6 +21,7 @@ import DouyinPage from './pages/Douyin'
 import YoutubePage from './pages/Youtube'
 import SettingsPage from './pages/Settings'
 import { LikesPage, LocalPage, RecentPage } from './pages/Library'
+import { BackgroundArt, PHOTO_BACKGROUNDS } from './backgrounds'
 import logo from './assets/logo.png'
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -57,16 +59,29 @@ function PersistLibrary() {
   const stats = useAppStore((state) => state.stats)
   const theme = useAppStore((state) => state.theme)
   const username = useAppStore((state) => state.username)
+  const avatar = useAppStore((state) => state.avatar)
+  const showToast = useAppStore((state) => state.showToast)
+  // 保存失败只提示一次，恢复成功后才允许再次提示，避免每次改动都弹
+  const saveErrorNotified = useRef(false)
 
   useEffect(() => {
     if (!hydrated) return
     const timer = setTimeout(() => {
       void window.bdMusic
-        .saveLibrary({ version: 1, likes, playlists, history, stats, theme, username })
-        .catch(() => undefined)
+        .saveLibrary({ version: 1, likes, playlists, history, stats, theme, username, avatar })
+        .then(
+          () => {
+            saveErrorNotified.current = false
+          },
+          () => {
+            if (saveErrorNotified.current) return
+            saveErrorNotified.current = true
+            showToast('收藏和歌单保存失败，请检查磁盘空间或文件权限')
+          }
+        )
     }, 500)
     return () => clearTimeout(timer)
-  }, [hydrated, likes, playlists, history, stats, theme, username])
+  }, [hydrated, likes, playlists, history, stats, theme, username, avatar, showToast])
 
   return null
 }
@@ -115,6 +130,12 @@ export default function App() {
   const route = useAppStore((state) => state.navStack[state.navIndex])
   const navIndex = useAppStore((state) => state.navIndex)
   const theme = useAppStore((state) => state.theme)
+  const background = useAppStore((state) => state.background)
+  const customBackground = useAppStore((state) => state.customBackground)
+  const setCustomBackground = useAppStore((state) => state.setCustomBackground)
+  const photoPosition = useAppStore((state) => state.photoPosition)
+  const shortcuts = useAppStore((state) => state.shortcuts)
+  const photoBg = PHOTO_BACKGROUNDS[background]
   const contentRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -129,16 +150,51 @@ export default function App() {
     }
   }, [hydrate])
 
+  // 自定义背景图存在主进程的 userData 里，启动时读回可用地址
+  useEffect(() => {
+    if (typeof window.bdMusic?.getCustomBackground !== 'function') return
+    void window.bdMusic
+      .getCustomBackground()
+      .then((dataUrl) => {
+        if (dataUrl) setCustomBackground(dataUrl)
+      })
+      .catch(() => undefined)
+  }, [setCustomBackground])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      // 设置页正在录制快捷键时，不触发任何播放操作
+      if (isCapturingShortcut()) return
       const target = event.target as HTMLElement | null
       const editing =
         target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       if (editing) return
-      if (event.code === 'Space') {
+      const matched = SHORTCUT_DEFS.find((def) => matchCombo(event, shortcuts[def.id]))
+      if (matched) {
         event.preventDefault()
-        togglePlay()
+        // 音量键支持按住连续调节，其余快捷键只在首次按下时触发
+        if (event.repeat && matched.id !== 'volumeUp' && matched.id !== 'volumeDown') return
+        switch (matched.id) {
+          case 'playPause':
+            togglePlay()
+            return
+          case 'previous':
+            previous()
+            return
+          case 'next':
+            advance(true)
+            return
+          case 'volumeUp':
+            adjustVolume(0.05)
+            return
+          case 'volumeDown':
+            adjustVolume(-0.05)
+            return
+          case 'mute':
+            toggleMute()
+            return
+        }
       }
       if (event.code === 'ArrowLeft' && event.altKey) {
         event.preventDefault()
@@ -163,7 +219,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [shortcuts])
 
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 })
@@ -190,6 +246,31 @@ export default function App() {
   return (
     <ErrorBoundary>
       <div className="app-shell">
+        <div className="app-bg" data-bg={background} aria-hidden="true">
+          {background === 'custom' ? (
+            customBackground ? (
+              <div className="app-bg-photo" style={{ backgroundImage: `url("${customBackground}")` }} />
+            ) : null
+          ) : photoBg ? (
+            <div className="app-bg-art" key={background}>
+              <img className="app-bg-ambient" src={photoBg.src} alt="" draggable={false} />
+              <div className={`app-bg-subject-wrap is-${photoPosition}`}>
+                <div className="app-bg-subject-stack" style={{ width: `${Math.round(photoBg.width * 1.5)}px` }}>
+                  <span
+                    className="app-bg-halo"
+                    style={{ background: `radial-gradient(closest-side, ${photoBg.edge}, transparent 72%)` }}
+                  />
+                  <img className="app-bg-subject" src={photoBg.src} alt="" draggable={false} />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="app-bg-art" key={background}>
+              <BackgroundArt id={background} />
+            </div>
+          )}
+          <div className="app-bg-scrim" />
+        </div>
         <Sidebar />
         <TopBar />
         <main className="content" ref={contentRef}>
