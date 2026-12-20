@@ -18,7 +18,6 @@ export interface Song {
   picUrl?: string
   source: string
   fee?: number
-  available?: boolean
 }
 
 export interface PlaylistSummary {

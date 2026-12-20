@@ -62,10 +62,6 @@ export default function QueueDrawer() {
               <div
                 key={`${song.id}-${index}`}
                 className={cn('queue-item', active && 'is-current')}
-                onDoubleClick={() => {
-                  setIndex(index)
-                  setPlaying(true)
-                }}
               >
                 <button
                   className="queue-item-main"

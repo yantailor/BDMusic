@@ -1,18 +1,9 @@
 import { RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { SOURCE_LABELS } from '../../../shared/constants'
 import { useAppStore } from '../store'
 import type { SourceStatus } from '../types'
 import { cn } from '../utils'
-
-/** 音源标识 → 用户可读的中文名，不暴露内部域名 */
-const SOURCE_NAMES: Record<string, string> = {
-  'meting:qijieya': 'Meting 镜像 · 主源',
-  'meting:injahow': 'Meting 镜像 · 备源',
-  'netease:outer': '网易云官方直链',
-  'netease:gdstudio': 'GD Studio 镜像',
-  migu: '咪咕音乐',
-  'local-cache': '本地缓存'
-}
 
 function statusText(status: SourceStatus): string {
   if (!status.ok) return status.note || '不可用'
@@ -59,7 +50,7 @@ export default function SourcePanel({ onClose }: { onClose: () => void }) {
   }, [songId])
 
   const currentName = playSource
-    ? SOURCE_NAMES[playSource.source] || playSource.label || '在线音源'
+    ? SOURCE_LABELS[playSource.source] || playSource.label || '在线音源'
     : ''
 
   return (

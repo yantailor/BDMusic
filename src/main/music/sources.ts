@@ -1,3 +1,4 @@
+import { SOURCE_LABELS } from '../../shared/constants'
 import { probeAudio, request } from './http'
 import { buildDirectCandidate, buildMetingCandidates } from './meting'
 import type { PlayUrlCandidate, Song, SourceStatus } from './types'
@@ -22,6 +23,15 @@ export interface ResolvedAudio {
 function expectedBytes(durationMs: number): number {
   // 以 128kbps 的整曲大小作为基准：低于一半基本可以判定为试听片段
   return (durationMs / 1000) * 16000
+}
+
+/** 第三方响应统一用 unknown 收口，逐层校验，字段漂移时退化成空值而不是抛错 */
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+}
+
+function asText(value: unknown): string {
+  return value === undefined || value === null ? '' : String(value)
 }
 
 function classify(bytes: number, durationMs: number, finalUrl: string): { full: boolean | null; seconds?: number } {
@@ -88,13 +98,6 @@ export async function probeNeteaseCandidate(song: Song, index: number): Promise<
   return item
 }
 
-/** 探测网易云官方直链 + 各 Meting 镜像，返回按优先级排序的可用候选 */
-export async function resolveNeteaseAudio(song: Song): Promise<ResolvedAudio[]> {
-  const candidates = buildNeteaseCandidates(song)
-  const probed = await Promise.all(candidates.map((_, index) => probeNeteaseCandidate(song, index)))
-  return probed.filter((item): item is ResolvedAudio => Boolean(item))
-}
-
 function normalizeName(text: string): string {
   return text
     .toLowerCase()
@@ -132,19 +135,25 @@ async function searchMigu(song: Song): Promise<MiguTrack[]> {
   const url =
     'https://app.c.nf.migu.cn/pc/v1.0/content/search_all.do' +
     `?text=${encodeURIComponent(keyword)}&pageNo=1&pageSize=12&searchSwitch=${encodeURIComponent('{"song":1}')}`
-  const data = await request<any>(url, {
+  const data = await request<unknown>(url, {
     headers: { Referer: 'https://music.migu.cn/' },
     timeout: 6000,
     retries: 0
   })
-  const list = Array.isArray(data?.songResultData?.result) ? data.songResultData.result : []
-  return list.map((item: any) => ({
-    contentId: String(item?.contentId || ''),
-    copyrightId: String(item?.copyrightId || ''),
-    resourceType: String(item?.resourceType || '2'),
-    name: String(item?.name || ''),
-    singers: Array.isArray(item?.singers) ? item.singers.map((s: any) => String(s?.name || '')).filter(Boolean) : []
-  }))
+  const songResult = asRecord(asRecord(data).songResultData)
+  const list = Array.isArray(songResult.result) ? songResult.result : []
+  return list.map((item) => {
+    const track = asRecord(item)
+    return {
+      contentId: asText(track.contentId),
+      copyrightId: asText(track.copyrightId),
+      resourceType: asText(track.resourceType) || '2',
+      name: asText(track.name),
+      singers: Array.isArray(track.singers)
+        ? track.singers.map((singer) => asText(asRecord(singer).name)).filter(Boolean)
+        : []
+    }
+  })
 }
 
 async function miguPlayUrl(track: MiguTrack): Promise<string | null> {
@@ -224,8 +233,9 @@ export async function resolveGdStudioAudio(song: Song): Promise<ResolvedAudio | 
     'https://music-api.gdstudio.xyz/api.php?types=url' +
     `&source=netease&id=${encodeURIComponent(song.id)}&br=320`
   try {
-    const data = await request<any>(url, { timeout: 6500, retries: 0 })
-    const audioUrl = typeof data?.url === 'string' ? data.url : ''
+    const data = await request<unknown>(url, { timeout: 6500, retries: 0 })
+    const payload = asRecord(data)
+    const audioUrl = typeof payload.url === 'string' ? payload.url : ''
     if (!audioUrl) {
       rememberStatus(
         song,
@@ -233,8 +243,8 @@ export async function resolveGdStudioAudio(song: Song): Promise<ResolvedAudio | 
       )
       return null
     }
-    const bytes = Number(data?.size) || 0
-    const bitrate = Number(data?.br) || 0
+    const bytes = Number(payload.size) || 0
+    const bitrate = Number(payload.br) || 0
     let cls = classify(bytes, song.duration || 0, audioUrl)
     // 列表里没带时长时（如备用搜索源），用接口返回的大小和码率反推实际时长
     if (cls.full === null && bytes > 0 && bitrate > 0) {
@@ -260,29 +270,34 @@ export async function resolveGdStudioAudio(song: Song): Promise<ResolvedAudio | 
   }
 }
 
-const SOURCE_LABELS: Record<string, string> = {
-  'meting:qijieya': 'Meting 镜像 · 主源',
-  'meting:injahow': 'Meting 镜像 · 备源',
-  'netease:outer': '网易云官方直链',
-  'netease:gdstudio': 'GD Studio 镜像',
-  migu: '咪咕音乐'
-}
-
 const SOURCE_ORDER = ['meting:qijieya', 'meting:injahow', 'netease:outer', 'netease:gdstudio', 'migu']
 
 /** 播放时顺手记下各源的真实探测结果，供「多源资源」面板直接展示 */
-const recentStatuses = new Map<string, { at: number; status: SourceStatus }>()
+/** 只保留最近探测的这么多首歌（每首最多 5 个音源），按歌曲维度做 LRU 淘汰 */
+const RECENT_STATUS_SONG_LIMIT = 48
+const recentStatuses = new Map<string, Map<string, { at: number; status: SourceStatus }>>()
 
 function rememberStatus(song: Song, status: SourceStatus): void {
   if (!song.id) return
-  recentStatuses.set(`${song.id}:${status.source}`, { at: Date.now(), status })
+  const existing = recentStatuses.get(song.id)
+  // 命中已有歌曲时先删除再插入，让 Map 的插入顺序充当 LRU 顺序
+  if (existing) recentStatuses.delete(song.id)
+  const bucket = existing || new Map<string, { at: number; status: SourceStatus }>()
+  bucket.set(status.source, { at: Date.now(), status })
+  recentStatuses.set(song.id, bucket)
+  while (recentStatuses.size > RECENT_STATUS_SONG_LIMIT) {
+    const oldest = recentStatuses.keys().next().value
+    if (oldest === undefined) break
+    recentStatuses.delete(oldest)
+  }
 }
 
 export function getRecentSourceStatuses(songId: string, maxAge = 2 * 60 * 1000): SourceStatus[] {
+  const bucket = recentStatuses.get(songId)
+  if (!bucket) return []
   const now = Date.now()
   const list: SourceStatus[] = []
-  for (const [key, entry] of recentStatuses) {
-    if (!key.startsWith(`${songId}:`)) continue
+  for (const entry of bucket.values()) {
     if (now - entry.at > maxAge) continue
     list.push(entry.status)
   }

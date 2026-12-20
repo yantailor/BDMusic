@@ -1,3 +1,4 @@
+import { fnvHash } from '../../shared/hash'
 import type { LyricLine, Song } from './types'
 
 export function cn(...values: Array<string | false | null | undefined>): string {
@@ -20,13 +21,6 @@ export function formatCount(value?: number): string {
   return String(num)
 }
 
-export function formatDate(value?: number): string {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
 export function formatBytes(bytes: number): string {
   const value = Number(bytes) || 0
   if (value < 1024) return `${Math.max(0, Math.round(value))} B`
@@ -44,10 +38,6 @@ export function artistsText(song: Song): string {
   return song.artists.map((artist) => artist.name).join(' / ') || '未知歌手'
 }
 
-export function coverOf(song: Song): string | undefined {
-  return song.picUrl || song.album?.picUrl
-}
-
 /** 把远程封面地址换成主进程的本地缓存协议地址 */
 export function coverCacheUrl(src?: string): string | undefined {
   if (!src) return undefined
@@ -55,17 +45,8 @@ export function coverCacheUrl(src?: string): string | undefined {
   return `bdmusic://cover/${encodeURIComponent(src)}`
 }
 
-function hash(text: string): number {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return Math.abs(h)
-}
-
 export function fallbackGradient(seed: string): string {
-  const h = hash(seed || 'bd-music')
+  const h = fnvHash(seed || 'bd-music')
   const hue = h % 360
   const hue2 = (hue + 55) % 360
   return `linear-gradient(135deg, hsl(${hue} 48% 34%), hsl(${hue2} 58% 17%))`
@@ -119,8 +100,4 @@ export function parseLrc(raw: string, translatedRaw = ''): LyricLine[] {
     }
   }
   return main.map((line) => ({ time: line.time, text: line.text, translation: line.translation }))
-}
-
-export function isSameSong(a: Song | null | undefined, b: Song | null | undefined): boolean {
-  return Boolean(a && b && a.id === b.id)
 }

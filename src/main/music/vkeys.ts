@@ -40,27 +40,3 @@ export async function vkeysSearch(keyword: string, num = 30): Promise<Song[]> {
       } satisfies Song
     })
 }
-
-export async function vkeysDetail(id: string): Promise<Partial<Song> | null> {
-  try {
-    const url = `https://api.vkeys.cn/v2/music/netease?id=${encodeURIComponent(id)}`
-    const data = await request<any>(url, { headers: VKEYS_HEADERS, timeout: 8000, retries: 1 })
-    const item = data?.data
-    if (!item) return null
-    return {
-      name: item.song,
-      album: { name: item.album, picUrl: toHttps(item.cover) },
-      picUrl: toHttps(item.cover),
-      duration: parseDuration(item.interval)
-    }
-  } catch {
-    return null
-  }
-}
-
-function parseDuration(text?: string): number {
-  if (!text) return 0
-  const match = text.match(/(?:(\d+)\s*分)?\s*(\d+)\s*秒/)
-  if (!match) return 0
-  return (Number(match[1] || 0) * 60 + Number(match[2] || 0)) * 1000
-}
