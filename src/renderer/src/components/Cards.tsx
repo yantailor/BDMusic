@@ -2,7 +2,7 @@ import { Disc3, Play, Radio, Sparkles } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useAppStore } from '../store'
 import type { AlbumSummary, ArtistInfo, ChartSummary, PlaylistSummary } from '../types'
-import { cn, fallbackGradient, formatCount } from '../utils'
+import { fallbackGradient, formatCount } from '../utils'
 import { playAlbumById, playArtistById, playPlaylistById } from '../actions'
 import Cover from './Cover'
 
@@ -82,7 +82,8 @@ export function ChartCard({ item }: { item: ChartSummary }) {
       <Cover src={item.cover} alt={item.name} seed={item.id} className="chart-cover" />
       <div className="chart-info">
         <div className="chart-name">{item.name}</div>
-        <div className="chart-meta">{item.updateFrequency || '实时更新'}</div>
+        {/* 更新频率由接口给出，拿不到就不显示，避免写死「实时更新」 */}
+        {item.updateFrequency && <div className="chart-meta">{item.updateFrequency}</div>}
         <div className="chart-actions">
           <button
             className="round-play"
@@ -184,14 +185,22 @@ export function PageLoading({ rows = 8 }: { rows?: number }) {
   )
 }
 
-export function NoCopyright({ detail, action }: { detail?: string; action?: ReactNode }) {
+export function NoCopyright({
+  title = '无版权',
+  detail,
+  action
+}: {
+  title?: string
+  detail?: string
+  action?: ReactNode
+}) {
   return (
     <div className="no-copyright">
       <span className="no-copyright-icon">
         <Disc3 size={26} />
       </span>
       <div>
-        <strong>无版权</strong>
+        <strong>{title}</strong>
         <p>{detail || '第三方音乐接口暂未返回该内容，换个关键词试试'}</p>
       </div>
       {action && <div className="no-copyright-action">{action}</div>}
@@ -221,8 +230,4 @@ export function EmptyState({
       {action}
     </div>
   )
-}
-
-export function Badge({ children, tone = 'default' }: { children: React.ReactNode; tone?: 'default' | 'green' | 'blue' }) {
-  return <span className={cn('badge', `badge-${tone}`)}>{children}</span>
 }

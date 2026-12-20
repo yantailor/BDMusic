@@ -138,6 +138,7 @@ export default function PlaylistPage() {
 
       {!isLocal && !songs.length && (
         <NoCopyright
+          title={error ? '歌单加载失败' : '无版权'}
           detail={error || '第三方接口暂未返回该歌单的可播放曲目'}
           action={
             <button className="ghost-btn" onClick={() => setReloadKey((value) => value + 1)}>

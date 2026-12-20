@@ -1,5 +1,5 @@
-import { Check, ListPlus, Loader2, Plus, X } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { Check, ListPlus, Plus, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useAppStore } from '../store'
 import type { Song } from '../types'
 import Cover from './Cover'
@@ -11,12 +11,76 @@ interface ModalProps {
   width?: number
 }
 
+/** 弹窗内可聚焦元素：Tab 只在里面循环 */
+const FOCUSABLE =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 export function Modal({ title, onClose, children, width }: ModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  // 父组件的 onClose 通常是内联箭头函数，用 ref 存住避免每次渲染都重挂监听
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
+  useEffect(() => {
+    const node = dialogRef.current
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    // 打开后把焦点移进弹窗（已经有 autoFocus 元素时保持不动）
+    const frame = requestAnimationFrame(() => {
+      if (!node || node.contains(document.activeElement)) return
+      node.focus()
+    })
+
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.stopPropagation()
+        closeRef.current()
+        return
+      }
+      if (event.key !== 'Tab' || !node) return
+      const items = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        (item) => item.offsetParent !== null
+      )
+      if (!items.length) {
+        event.preventDefault()
+        node.focus()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      if (event.shiftKey && (active === first || active === node)) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      cancelAnimationFrame(frame)
+      document.removeEventListener('keydown', onKeyDown)
+      // 关闭后把焦点还给打开弹窗的那个元素
+      if (previous && document.contains(previous)) previous.focus()
+    }
+  }, [])
+
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
-      <div className="modal" style={{ width }} onMouseDown={(event) => event.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        style={{ width }}
+        onMouseDown={(event) => event.stopPropagation()}
+      >
         <div className="modal-head">
-          <h3>{title}</h3>
+          <h3 id={titleId}>{title}</h3>
           <button className="icon-btn" onClick={onClose} aria-label="关闭">
             <X size={18} />
           </button>
@@ -190,14 +254,5 @@ export function ConfirmDialog({ title, message, confirmText = '确认', onConfir
         </button>
       </div>
     </Modal>
-  )
-}
-
-export function BusyHint({ text }: { text: string }) {
-  return (
-    <div className="busy-hint">
-      <Loader2 size={16} className="spin" />
-      {text}
-    </div>
   )
 }

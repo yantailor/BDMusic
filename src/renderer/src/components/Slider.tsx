@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import type { KeyboardEvent } from 'react'
 import { cn } from '../utils'
 
 interface SliderProps {
@@ -24,6 +25,46 @@ export default function Slider({ value, max, onCommit, onInput, className, ariaL
     return ratio * max
   }
 
+  // 键盘步长取满量程的 1%，音量是 1%、进度是整首歌的 1%
+  const step = max > 0 ? Math.max(max / 100, 0.01) : 0.01
+
+  const commitValue = (next: number): void => {
+    const value = Math.min(max, Math.max(0, next))
+    onInput?.(value)
+    onCommit?.(value)
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    let next: number
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowUp':
+        next = shown + step
+        break
+      case 'ArrowLeft':
+      case 'ArrowDown':
+        next = shown - step
+        break
+      case 'PageUp':
+        next = shown + step * 10
+        break
+      case 'PageDown':
+        next = shown - step * 10
+        break
+      case 'Home':
+        next = 0
+        break
+      case 'End':
+        next = max
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    setDragValue(null)
+    commitValue(next)
+  }
+
   return (
     <div
       ref={ref}
@@ -33,9 +74,12 @@ export default function Slider({ value, max, onCommit, onInput, className, ariaL
       aria-valuemin={0}
       aria-valuemax={Math.round(max)}
       aria-valuenow={Math.round(shown)}
-      tabIndex={-1}
+      tabIndex={0}
+      onKeyDown={onKeyDown}
       onPointerDown={(event) => {
         event.preventDefault()
+        // 点击后把焦点留在滑块上，方便接着用方向键微调
+        ref.current?.focus({ preventScroll: true })
         event.currentTarget.setPointerCapture(event.pointerId)
         const next = positionToValue(event.clientX)
         setDragging(true)

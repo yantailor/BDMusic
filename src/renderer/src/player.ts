@@ -10,11 +10,34 @@ audio.volume = useAppStore.getState().volume
 const READY_TIMEOUT = 15000
 
 let loadSeq = 0
-let consecutiveFailures = 0
+/** 一首歌连续失败这么多次就跳过，避免在同一首坏歌上反复重载 */
+const MAX_SONG_FAILURES = 2
+/** 每首歌各自的连续加载失败次数（按歌曲计数，不会影响队列里其他歌） */
+const songFailures = new Map<string, number>()
 let initialized = false
 /** 用户期望的播放状态：切歌后音频就绪时据此决定是否自动播放 */
 let desiredPlaying = false
 const prefetching = new Set<string>()
+
+type Candidate = {
+  url: string
+  source?: string
+  label?: string
+  trial?: boolean
+  trialSeconds?: number
+}
+
+/** 最近一次解析出的候选列表，播放中途断流时从这里继续换下一个候选 */
+let activeCandidates: Candidate[] = []
+/** 本次播放已经尝试过的候选地址，断流恢复时不重复撞同一个坏链 */
+const triedCandidateUrls = new Set<string>()
+/** 解析结果里的试听兜底秒数 */
+let activeTrialSeconds = 0
+/** 同一首歌连续断流恢复的次数上限，超过就换歌，避免在原地死循环 */
+const MAX_STREAM_RECOVERIES = 2
+const streamFailures = new Map<string, number>()
+/** 断流恢复进行中，避免 error 事件重入 */
+let recovering = false
 
 function api(): Window['bdMusic'] {
   return window.bdMusic
@@ -63,6 +86,55 @@ function waitUntilReady(url: string): Promise<boolean> {
   })
 }
 
+/** 候选声明的试听秒数优先，没声明时用解析结果的兜底值 */
+function trialSecondsOf(candidate: Candidate, fallback: number): number {
+  if (candidate.trial === true) return candidate.trialSeconds || 30
+  if (candidate.trial === false) return 0
+  return fallback
+}
+
+/**
+ * 把候选音源真正装进 audio 并开始播放。
+ * record 为 true 时计入播放记录（正常切歌），断流恢复不重复计数。
+ */
+async function startCandidate(
+  song: Song,
+  candidate: Candidate,
+  fallbackTrialSeconds: number,
+  seq: number,
+  record: boolean
+): Promise<boolean> {
+  const ready = await waitUntilReady(candidate.url)
+  if (seq !== loadSeq || !ready) return false
+
+  songFailures.delete(song.id)
+  streamFailures.delete(song.id)
+  store().setTrialSeconds(trialSecondsOf(candidate, fallbackTrialSeconds))
+  store().setPlaySource({
+    source: candidate.source || 'unknown',
+    label: candidate.label || '在线音源'
+  })
+  if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    store().setDuration(audio.duration * 1000)
+  }
+  if (record) {
+    store().recordPlay(song)
+    updateMediaSession(song)
+    prefetchNext()
+  }
+
+  if (desiredPlaying) {
+    try {
+      await audio.play()
+    } catch {
+      if (seq === loadSeq) store().setPlaying(false)
+    }
+  } else {
+    store().setPlaying(false)
+  }
+  return seq === loadSeq
+}
+
 async function loadLyrics(song: Song, seq: number): Promise<void> {
   const state = store()
   state.setLyricLoading(true)
@@ -100,13 +172,7 @@ async function loadCurrent(): Promise<void> {
   state.setLoading(true)
   void loadLyrics(song, seq)
 
-  let candidates: {
-    url: string
-    source?: string
-    label?: string
-    trial?: boolean
-    trialSeconds?: number
-  }[] = []
+  let candidates: Candidate[] = []
   let fallbackTrialSeconds = 0
   try {
     const resolved = await api().resolvePlay(song)
@@ -117,68 +183,143 @@ async function loadCurrent(): Promise<void> {
   }
   if (seq !== loadSeq) return
 
+  // 记下本次的候选，播放中途断流时按这份名单换下一个音源
+  activeCandidates = candidates
+  activeTrialSeconds = fallbackTrialSeconds
+  triedCandidateUrls.clear()
+
   for (const candidate of candidates) {
     if (seq !== loadSeq) return
-    const ready = await waitUntilReady(candidate.url)
-    if (seq !== loadSeq) return
-    if (!ready) continue
-
-    consecutiveFailures = 0
-    // 只有实际播放的确实是试听流时才提示，切换成功后立即同步标记
-    const playedTrialSeconds =
-      candidate.trial === true
-        ? candidate.trialSeconds || 30
-        : candidate.trial === false
-          ? 0
-          : fallbackTrialSeconds
-    store().setTrialSeconds(playedTrialSeconds)
-    store().setPlaySource({
-      source: candidate.source || 'unknown',
-      label: candidate.label || '在线音源'
-    })
-    if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      store().setDuration(audio.duration * 1000)
+    triedCandidateUrls.add(candidate.url)
+    if (!(await startCandidate(song, candidate, fallbackTrialSeconds, seq, true))) {
+      if (seq !== loadSeq) return
+      continue
     }
-    store().recordPlay(song)
-    updateMediaSession(song)
-    prefetchNext()
     void maybeExtendRadio()
-
-    if (desiredPlaying) {
-      try {
-        await audio.play()
-      } catch {
-        if (seq === loadSeq) store().setPlaying(false)
-      }
-    } else {
-      store().setPlaying(false)
-    }
-    if (seq !== loadSeq) return
     // 真正开始播放后再收起加载态，避免按钮闪一下
     state.setLoading(false)
     return
   }
 
   if (seq !== loadSeq) return
+  activeCandidates = []
   state.setLoading(false)
   state.setPlaying(false)
   state.setTrialSeconds(0)
   state.setPlaySource(null)
   desiredPlaying = false
   releaseAudio()
-  consecutiveFailures += 1
-  state.showToast(candidates.length ? '音源加载失败，已自动切换下一首' : '这首歌暂时没有可用音源，已自动跳过')
 
-  const limit = Math.min(Math.max(store().queue.length, 2), 8)
-  if (consecutiveFailures >= limit) {
-    consecutiveFailures = 0
+  // 失败次数记到具体这首歌头上：单曲循环里的坏歌只消耗自己的次数
+  songFailures.set(song.id, (songFailures.get(song.id) || 0) + 1)
+
+  const nextIndex = nextIndexAfterFailure()
+  if (nextIndex === null) {
+    songFailures.clear()
     store().setRadioActive(false)
     store().showToast('当前队列暂无可播放的歌曲，请稍后再试')
     return
   }
+
+  // 单曲循环也必须换歌，否则会一直重载同一首坏歌；文案按实际动作生成
+  state.showToast('这首歌暂时没有可用音源，已自动跳到下一首')
   setTimeout(() => {
-    if (seq === loadSeq) advance(false)
+    if (seq !== loadSeq) return
+    const latest = store()
+    if (latest.radioActive && latest.currentIndex === latest.queue.length - 1) {
+      // 电台模式：播到队尾交给 advance 续播，而不是绕回第一首
+      advance(true)
+      return
+    }
+    latest.setIndex(nextIndex)
   }, 320)
+}
+
+/** 依次尝试候选里还没用过的地址，任意一个能播就返回 true */
+async function tryCandidates(song: Song, candidates: Candidate[], seq: number): Promise<boolean> {
+  for (const candidate of candidates) {
+    if (seq !== loadSeq) return false
+    if (triedCandidateUrls.has(candidate.url)) continue
+    triedCandidateUrls.add(candidate.url)
+    if (await startCandidate(song, candidate, activeTrialSeconds, seq, false)) return true
+    if (seq !== loadSeq) return false
+  }
+  return false
+}
+
+/** 断流后重新解析音源：先换候选，候选都用过就重新申请一次临时直链 */
+async function recoverStream(song: Song, seq: number): Promise<boolean> {
+  if (await tryCandidates(song, activeCandidates, seq)) return true
+  if (seq !== loadSeq) return false
+  try {
+    const resolved = await api().resolvePlay(song)
+    if (seq !== loadSeq) return false
+    activeCandidates = resolved.candidates
+    activeTrialSeconds = resolved.trial ? resolved.trialSeconds || 30 : 0
+    return await tryCandidates(song, resolved.candidates, seq)
+  } catch {
+    return false
+  }
+}
+
+/** 断流也救不回来：跳过当前歌，整个队列都不可播时停下并提示 */
+function skipAfterStreamFailure(song: Song): void {
+  const state = store()
+  songFailures.set(song.id, (songFailures.get(song.id) || 0) + 1)
+  activeCandidates = []
+  const nextIndex = nextIndexAfterFailure()
+  if (nextIndex === null) {
+    songFailures.clear()
+    state.setPlaying(false)
+    releaseAudio()
+    state.showToast('当前队列暂无可播放的歌曲，请稍后再试')
+    return
+  }
+  state.setIndex(nextIndex)
+}
+
+/** 播放中途断流：给出提示，重新解析音源并尝试下一个候选 */
+async function handleStreamError(): Promise<void> {
+  // releaseAudio 清空 src 触发的 error 不是真的断流
+  if (!audio.src || recovering) return
+  const state = store()
+  // 切歌加载阶段的失败已由 waitUntilReady 的多源兜底处理
+  if (state.isLoading) return
+  const song = getCurrentSong(state)
+  if (!song) {
+    state.setPlaying(false)
+    return
+  }
+
+  const seq = ++loadSeq
+  const failures = streamFailures.get(song.id) || 0
+  // 记住用户原本要播放的意图，恢复成功后继续播
+  desiredPlaying = state.isPlaying || !audio.paused
+  state.setPlaying(false)
+  state.setProgress(0)
+
+  if (failures >= MAX_STREAM_RECOVERIES) {
+    streamFailures.delete(song.id)
+    state.showToast('这首歌的音源反复中断，已跳到下一首')
+    skipAfterStreamFailure(song)
+    return
+  }
+
+  recovering = true
+  state.setLoading(true)
+  state.showToast('播放中断，正在重新连接音源…')
+  try {
+    const ok = await recoverStream(song, seq)
+    if (seq !== loadSeq) return
+    state.setLoading(false)
+    if (ok) return
+    streamFailures.set(song.id, failures + 1)
+    state.setPlaying(false)
+    state.showToast('音源暂时不可用，正在尝试下一首')
+    skipAfterStreamFailure(song)
+  } finally {
+    recovering = false
+  }
 }
 
 function updateMediaSession(song: Song): void {
@@ -212,8 +353,9 @@ function prefetchNext(): void {
   const next = state.queue[state.currentIndex + 1]
   if (!next || prefetching.has(next.id)) return
   prefetching.add(next.id)
+  // 只提前解析播放地址，不触发音频缓存预热：弱网下不跟正在播放的歌抢带宽
   void api()
-    .resolvePlay(next)
+    .resolvePlay(next, { warmCache: false })
     .catch(() => undefined)
     .finally(() => prefetching.delete(next.id))
 }
@@ -253,6 +395,27 @@ function randomOtherIndex(length: number, current: number): number {
   return index
 }
 
+/**
+ * 播放失败后要跳去的下一首：按当前模式往后找，跳过已经连续失败两次的歌曲。
+ * 整个队列都不可播时返回 null，由调用方停下来并提示。
+ */
+function nextIndexAfterFailure(): number | null {
+  const { queue, currentIndex, mode } = store()
+  if (queue.length <= 1) return null
+  const order = Array.from({ length: queue.length - 1 }, (_, i) => (currentIndex + i + 1) % queue.length)
+  if (mode === 'shuffle') {
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[order[i], order[j]] = [order[j], order[i]]
+    }
+  }
+  const target = order.find((index) => {
+    const item = queue[index]
+    return Boolean(item) && (songFailures.get(item.id) || 0) < MAX_SONG_FAILURES
+  })
+  return target === undefined ? null : target
+}
+
 function restartCurrent(): void {
   if (!audio.src) {
     void loadCurrent()
@@ -285,6 +448,12 @@ export function advance(manual = false): void {
           latest.setIndex(0)
         }
       })
+      return
+    }
+    // 顺序播放到队尾就停下等用户操作，不再静默绕回第一首
+    if (mode === 'order' && !manual) {
+      state.setPlaying(false)
+      state.showToast('队列已播放完毕')
       return
     }
     nextIndex = 0
@@ -348,6 +517,31 @@ export function togglePlay(): void {
 export function playSongs(songs: Song[], index = 0): void {
   if (!songs.length) return
   store().setQueue(songs, index)
+}
+
+/** 静音前的音量，用于取消静音时恢复 */
+let previousVolume = useAppStore.getState().volume || 0.75
+
+export function adjustVolume(delta: number): void {
+  const state = store()
+  const next = Math.round(Math.max(0, Math.min(1, state.volume + delta)) * 100) / 100
+  if (next === state.volume) return
+  if (next > 0) previousVolume = next
+  state.setVolume(next)
+  state.showToast(next > 0 ? `音量 ${Math.round(next * 100)}%` : '已静音')
+}
+
+export function toggleMute(): void {
+  const state = store()
+  if (state.volume > 0) {
+    previousVolume = state.volume
+    state.setVolume(0)
+    state.showToast('已静音')
+    return
+  }
+  const next = previousVolume || 0.75
+  state.setVolume(next)
+  state.showToast(`音量 ${Math.round(next * 100)}%`)
 }
 
 export function playSong(song: Song, context?: Song[]): void {
@@ -437,7 +631,9 @@ export function initPlayer(): void {
   })
   audio.addEventListener('ended', () => advance(false))
   audio.addEventListener('error', () => {
-    if (audio.src && !store().isLoading) store().setPlaying(false)
+    // 空 src 的 error 来自 releaseAudio / 切歌释放，不算断流
+    if (!audio.src) return
+    void handleStreamError()
   })
 
   useAppStore.subscribe(

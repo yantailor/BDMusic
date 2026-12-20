@@ -1,11 +1,13 @@
 import {
+  Check,
+  ChevronDown,
   ChevronUp,
   Heart,
   ListMusic,
   Loader2,
-  Mic2,
   Pause,
   Play,
+  Repeat,
   Repeat1,
   Shuffle,
   SkipBack,
@@ -14,12 +16,19 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react'
-import { Fragment, useRef, useState } from 'react'
+import type { LucideIcon } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { advance, previous, seek, togglePlay } from '../player'
-import { useAppStore } from '../store'
+import { useAppStore, type PlayMode } from '../store'
 import { cn, formatTime } from '../utils'
 import Cover from './Cover'
 import Slider from './Slider'
+
+const MODE_OPTIONS: { value: PlayMode; label: string; icon: LucideIcon }[] = [
+  { value: 'order', label: '顺序播放', icon: Repeat },
+  { value: 'shuffle', label: '随机播放', icon: Shuffle },
+  { value: 'single', label: '单曲循环', icon: Repeat1 }
+]
 
 export default function PlayerBar() {
   const song = useAppStore((state) => state.queue[state.currentIndex])
@@ -41,6 +50,26 @@ export default function PlayerBar() {
   const showToast = useAppStore((state) => state.showToast)
   const lastVolume = useRef(volume || 0.75)
   const [seekPreview, setSeekPreview] = useState<number | null>(null)
+  const [modeOpen, setModeOpen] = useState(false)
+  const modeRef = useRef<HTMLDivElement | null>(null)
+  const currentMode = MODE_OPTIONS.find((option) => option.value === mode) ?? MODE_OPTIONS[0]
+
+  // 下拉菜单：点空白处或按 Esc 关闭
+  useEffect(() => {
+    if (!modeOpen) return
+    const onPointerDown = (event: MouseEvent): void => {
+      if (modeRef.current && !modeRef.current.contains(event.target as Node)) setModeOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setModeOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [modeOpen])
 
   const isLiked = Boolean(song && likes.some((item) => item.id === song.id))
   const total = duration || song?.duration || 0
@@ -143,14 +172,40 @@ export default function PlayerBar() {
 
       <div className="player-center">
         <div className="player-controls">
-          <button
-            className={cn('icon-btn mode-btn', mode === 'shuffle' && 'is-on')}
-            onClick={() => setMode(mode === 'shuffle' ? 'order' : 'shuffle')}
-            aria-label="随机播放"
-            aria-pressed={mode === 'shuffle'}
-          >
-            <Shuffle size={16} />
-          </button>
+          <div className="mode-select" ref={modeRef}>
+            <button
+              className={cn('icon-btn mode-btn', mode !== 'order' && 'is-on')}
+              onClick={() => setModeOpen((open) => !open)}
+              aria-haspopup="menu"
+              aria-expanded={modeOpen}
+              aria-label={`播放模式：${currentMode.label}`}
+              title={`播放模式：${currentMode.label}`}
+            >
+              <currentMode.icon size={16} />
+              <ChevronDown size={11} className="mode-caret" />
+            </button>
+            {modeOpen && (
+              <div className="mode-menu" role="menu">
+                {MODE_OPTIONS.map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={mode === option.value}
+                    className={cn('mode-menu-item', mode === option.value && 'is-active')}
+                    onClick={() => {
+                      setMode(option.value)
+                      setModeOpen(false)
+                    }}
+                  >
+                    <option.icon size={15} />
+                    <span>{option.label}</span>
+                    {mode === option.value && <Check size={14} className="mode-menu-check" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <button className="icon-btn" onClick={previous} aria-label="上一首">
             <SkipBack size={19} fill="currentColor" />
           </button>
@@ -171,14 +226,6 @@ export default function PlayerBar() {
           <button className="icon-btn" onClick={() => advance(true)} aria-label="下一首">
             <SkipForward size={19} fill="currentColor" />
           </button>
-          <button
-            className={cn('icon-btn', mode === 'single' && 'is-on')}
-            onClick={() => setMode(mode === 'single' ? 'order' : 'single')}
-            aria-label="单曲循环"
-            aria-pressed={mode === 'single'}
-          >
-            <Repeat1 size={16} />
-          </button>
         </div>
         <div className={cn('progress-row', isLoading && 'is-loading')}>
           <span className="time">{formatTime(seekPreview ?? shownProgress)}</span>
@@ -198,7 +245,6 @@ export default function PlayerBar() {
       </div>
 
       <div className="player-right">
-        <span className="quality-chip">HQ</span>
         <button className="icon-btn" onClick={toggleMute} aria-label="静音">
           <VolumeIcon size={18} />
         </button>
@@ -210,9 +256,6 @@ export default function PlayerBar() {
           className="volume-slider"
           ariaLabel="音量"
         />
-        <button className="icon-btn" onClick={() => setShowNowPlaying(true)} aria-label="歌词">
-          <Mic2 size={18} />
-        </button>
         <button className="icon-btn queue-btn" onClick={() => setShowQueue(true)} aria-label="播放队列">
           <ListMusic size={19} />
           {queueLength > 0 && <span className="queue-count">{queueLength > 99 ? '99+' : queueLength}</span>}

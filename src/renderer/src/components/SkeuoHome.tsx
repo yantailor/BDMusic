@@ -176,7 +176,7 @@ export default function SkeuoHome({
       onPlay: () => void playPlaylistById('daily', daily)
     },
     {
-      tag: '编辑精选',
+      tag: '推荐歌单',
       title: hero?.name || '为你挑选的歌单',
       sub: hero ? `${hero.trackCount || 0} 首 · ${formatCount(hero.playCount)} 次播放` : '第三方接口精选',
       description: (hero?.description || '编辑整理的歌单，适合此刻循环。').replace(/\s+/g, ' ').slice(0, 58),
@@ -278,7 +278,7 @@ export default function SkeuoHome({
                 </div>
                 <div className="sk-chart-bottom">
                   <strong>{item.name}</strong>
-                  <span>{item.updateFrequency || '实时更新'}</span>
+                  {item.updateFrequency && <span>{item.updateFrequency}</span>}
                 </div>
                 <button
                   className="sk-chart-play"

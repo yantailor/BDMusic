@@ -61,7 +61,7 @@ export default function SongTable({
             <div
               key={`${song.id}-${index}`}
               className={cn('song-row', active && 'is-current')}
-              onDoubleClick={() => playSong(song, context || songs)}
+              onClick={() => playSong(song, context || songs)}
             >
               {showIndex && (
                 <div className="song-index">

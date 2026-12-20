@@ -4,6 +4,7 @@ import { EmptyState } from '../components/Cards'
 import SongTable from '../components/SongTable'
 import { playSongs, refreshRadio, startRadio, togglePlay } from '../player'
 import { useAppStore } from '../store'
+import { coverCacheUrl } from '../utils'
 
 export default function RadioPage() {
   const queue = useAppStore((state) => state.queue)
@@ -14,6 +15,8 @@ export default function RadioPage() {
 
   const current = queue[currentIndex]
   const upcoming = queue.slice(currentIndex + 1)
+  // Hero 模糊背景复用本地封面缓存，与下方唱片封面共用同一张图
+  const backdrop = coverCacheUrl(current?.picUrl)
 
   return (
     <div className="page radio-page">
@@ -55,7 +58,7 @@ export default function RadioPage() {
       </div>
 
       <section className="radio-hero">
-        <div className="radio-hero-bg" style={current?.picUrl ? { backgroundImage: `url("${current.picUrl}")` } : undefined} />
+        <div className="radio-hero-bg" style={backdrop ? { backgroundImage: `url("${backdrop}")` } : undefined} />
         <div className="radio-hero-shade" />
         <div className="radio-hero-inner">
           <div className="radio-disc-wrap">

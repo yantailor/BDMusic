@@ -25,6 +25,7 @@ export default function AlbumPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useState<AlbumTab>('songs')
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     if (!id) {
@@ -49,7 +50,7 @@ export default function AlbumPage() {
     return () => {
       cancelled = true
     }
-  }, [id])
+  }, [id, reloadKey])
 
   const songs = data?.songs || []
   // 长专辑分批渲染，滚到底部再追加
@@ -70,17 +71,30 @@ export default function AlbumPage() {
     : ''
 
   if (!album) {
+    // 区分「网络/接口失败」与「接口确实没返回这张专辑」，不再一律标成无版权
     return (
       <div className="page">
-        <EmptyState
-          title={error ? '专辑加载失败' : '无版权'}
-          description={error || '第三方接口暂未返回该专辑信息'}
-          action={
-            <button className="primary-btn" onClick={() => navigate({ page: 'search' })}>
-              去搜索
-            </button>
-          }
-        />
+        {error ? (
+          <EmptyState
+            title="专辑加载失败"
+            description={error}
+            action={
+              <button className="primary-btn" onClick={() => setReloadKey((value) => value + 1)}>
+                重新加载
+              </button>
+            }
+          />
+        ) : (
+          <EmptyState
+            title="专辑信息暂缺"
+            description="第三方接口没有返回这张专辑的信息，可以试试搜索其他版本"
+            action={
+              <button className="primary-btn" onClick={() => navigate({ page: 'search' })}>
+                去搜索
+              </button>
+            }
+          />
+        )}
       </div>
     )
   }

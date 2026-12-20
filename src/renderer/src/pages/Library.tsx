@@ -1,10 +1,12 @@
-import { Clock3, Download, FolderOpen, Heart, History, Play, Search, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { Clock3, Download, FolderOpen, HardDrive, Heart, Play, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { useEffect, useState } from 'react'
 import { EmptyState } from '../components/Cards'
 import { ConfirmDialog } from '../components/Dialogs'
 import SongTable, { LoadMoreBar, useProgressiveList } from '../components/SongTable'
 import { playSongs } from '../player'
 import { useAppStore } from '../store'
+import type { CacheInfo } from '../types'
+import { formatBytes } from '../utils'
 
 export function LikesPage() {
   const likes = useAppStore((state) => state.likes)
@@ -133,6 +135,30 @@ export function RecentPage() {
 }
 
 export function LocalPage() {
+  const navigate = useAppStore((state) => state.navigate)
+  const [info, setInfo] = useState<CacheInfo | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const load = async (): Promise<void> => {
+    setLoading(true)
+    setError('')
+    try {
+      setInfo(await window.bdMusic.getCacheInfo())
+    } catch {
+      setError('缓存信息读取失败，请稍后重试')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void load()
+  }, [])
+
+  const audio = info?.kinds.find((item) => item.kind === 'audio')
+  const audioCount = audio?.count || 0
+
   return (
     <div className="page">
       <div className="page-head">
@@ -141,27 +167,58 @@ export function LocalPage() {
             <Download size={14} />
             LOCAL & DOWNLOAD
           </span>
-          <h1>本地和下载</h1>
-          <p>本地音乐管理将在后续版本开放</p>
+          <h1>已缓存的音频</h1>
+          <p>播放过的歌曲会自动落到本地缓存目录，下次播放直接读磁盘</p>
         </div>
+        <button className="ghost-btn" onClick={() => void load()} disabled={loading}>
+          <RefreshCw size={15} className={loading ? 'spin' : ''} />
+          刷新
+        </button>
       </div>
-      <div className="local-panel">
-        <div className="local-icon">
-          <FolderOpen size={30} />
+
+      {error ? (
+        <EmptyState
+          title="缓存信息读取失败"
+          description={error}
+          action={
+            <button className="primary-btn" onClick={() => void load()}>
+              重新加载
+            </button>
+          }
+        />
+      ) : audioCount > 0 ? (
+        <div className="local-panel">
+          <div className="local-icon">
+            <FolderOpen size={30} />
+          </div>
+          <h3>已缓存 {audioCount} 个音频文件</h3>
+          <p>
+            共占用 {formatBytes(audio?.bytes || 0)}
+            {info?.dir ? ` · 目录：${info.dir}` : ''}
+          </p>
+          <div className="local-tips">
+            <span>
+              <HardDrive size={14} />
+              容量上限与清理在设置页管理
+            </span>
+            <span>
+              <Play size={14} />
+              播放过的歌曲会自动加入这里
+            </span>
+          </div>
         </div>
-        <h3>还没有本地音乐</h3>
-        <p>当前版本专注于在线多源播放。后续会支持扫描本地 music 文件夹与离线缓存。</p>
-        <div className="local-tips">
-          <span>
-            <History size={14} />
-            在线播放记录会自动保存
-          </span>
-          <span>
-            <Heart size={14} />
-            喜欢的歌曲随时可听
-          </span>
-        </div>
-      </div>
+      ) : (
+        <EmptyState
+          title="还没有缓存音频"
+          description="播放任意歌曲后会自动缓存到本地，之后切回这首歌就能直接读磁盘"
+          action={
+            <button className="primary-btn" onClick={() => navigate({ page: 'search' })}>
+              <Search size={16} />
+              去听歌
+            </button>
+          }
+        />
+      )}
     </div>
   )
 }

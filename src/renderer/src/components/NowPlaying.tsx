@@ -9,11 +9,11 @@ import {
   SkipForward,
   Volume2
 } from 'lucide-react'
-import { useEffect, useMemo, useRef } from 'react'
+import { Fragment, useEffect, useMemo, useRef } from 'react'
 import { advance, previous, seek, togglePlay } from '../player'
 import { useAppStore } from '../store'
 import type { LyricLine } from '../types'
-import { artistsText, cn, formatTime } from '../utils'
+import { cn, coverCacheUrl, formatTime } from '../utils'
 import Cover from './Cover'
 import Slider from './Slider'
 
@@ -96,6 +96,7 @@ export default function NowPlaying() {
   const progress = useAppStore((state) => state.progress)
   const duration = useAppStore((state) => state.duration)
   const trialSeconds = useAppStore((state) => state.trialSeconds)
+  const playSource = useAppStore((state) => state.playSource)
   const volume = useAppStore((state) => state.volume)
   const lyrics = useAppStore((state) => state.lyrics)
   const lyricLoading = useAppStore((state) => state.lyricLoading)
@@ -104,6 +105,7 @@ export default function NowPlaying() {
   const setVolume = useAppStore((state) => state.setVolume)
   const setShowNowPlaying = useAppStore((state) => state.setShowNowPlaying)
   const setShowQueue = useAppStore((state) => state.setShowQueue)
+  const navigate = useAppStore((state) => state.navigate)
 
   useEffect(() => {
     if (!show) return
@@ -119,12 +121,14 @@ export default function NowPlaying() {
   const total = duration || song?.duration || 0
   const isLiked = Boolean(song && likes.some((item) => item.id === song.id))
   const cover = song?.picUrl || song?.album?.picUrl
+  // 模糊背景同样走本地封面缓存，避免和唱片封面重复下载、离线时背景空白
+  const backdrop = coverCacheUrl(cover)
 
   return (
     <div className="np-layer">
       <div
         className="np-backdrop"
-        style={cover ? { backgroundImage: `url("${cover}")` } : undefined}
+        style={backdrop ? { backgroundImage: `url("${backdrop}")` } : undefined}
       />
       <div className="np-content">
         <header className="np-head">
@@ -168,12 +172,53 @@ export default function NowPlaying() {
             </div>
             <div className="np-track-swap" key={song?.id || 'empty'}>
               <h1 className="np-song-title">{song?.name || '选择一首歌'}</h1>
-              <div className="np-song-artists">{song ? artistsText(song) : '—'}</div>
-              {song?.album?.name && <div className="np-song-album">{song.album.name}</div>}
+              <div className="np-song-artists">
+                {!song
+                  ? '—'
+                  : song.artists.length
+                    ? song.artists.map((artist, index) => (
+                        <Fragment key={`${artist.name}-${index}`}>
+                          {index > 0 && <span> / </span>}
+                          {artist.id ? (
+                            <button
+                              className="np-song-link"
+                              onClick={() => {
+                                setShowNowPlaying(false)
+                                navigate({ page: 'artist', id: artist.id, title: artist.name })
+                              }}
+                              title={`查看歌手：${artist.name}`}
+                            >
+                              {artist.name}
+                            </button>
+                          ) : (
+                            <span>{artist.name}</span>
+                          )}
+                        </Fragment>
+                      ))
+                    : '未知歌手'}
+              </div>
+              {song?.album?.name && (
+                <div className="np-song-album">
+                  {song.album.id ? (
+                    <button
+                      className="np-song-link"
+                      onClick={() => {
+                        setShowNowPlaying(false)
+                        navigate({ page: 'album', id: song.album.id, title: song.album.name })
+                      }}
+                      title={`查看专辑：${song.album.name}`}
+                    >
+                      {song.album.name}
+                    </button>
+                  ) : (
+                    song.album.name
+                  )}
+                </div>
+              )}
             </div>
             <div className="np-tags">
-              <span>多源音源</span>
-              <span>自动降级</span>
+              {/* 只展示当前真实播放到的音源，不再写死「多源音源 / 自动降级」 */}
+              {playSource && <span title={`当前音源：${playSource.label}`}>{playSource.label}</span>}
               {trialSeconds > 0 && <span className="np-trial-tag">试听 {trialSeconds} 秒</span>}
             </div>
           </div>
@@ -181,7 +226,7 @@ export default function NowPlaying() {
           <div className="np-right">
             <div className="np-lyrics-head">
               <span>歌词</span>
-              <small>{lyricLoading ? '加载中' : lyrics.length ? '滚动歌词' : '纯音乐'}</small>
+              <small>{lyricLoading ? '加载中' : lyrics.length ? '滚动歌词' : '暂无歌词'}</small>
             </div>
             <LyricsView
               lines={lyrics}

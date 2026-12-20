@@ -1,21 +1,144 @@
-import { app, BrowserWindow, ipcMain, Menu, shell, session } from 'electron'
-import { existsSync, promises as fs } from 'fs'
-import { join } from 'path'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, session } from 'electron'
+import { appendFileSync, existsSync, mkdirSync, promises as fs } from 'fs'
+import { dirname, join } from 'path'
 import * as mediaCache from './media-cache'
+import { ensureFeedbackConfig, feedbackConfigPath, openFeedbackConfig, sendFeedback } from './feedback'
 import { readLibrary, writeLibrary } from './music/store'
 import * as service from './music/service'
 import type { Song, TasteProfile } from './music/types'
+
+/**
+ * 绿色版（portable）数据跟随 exe：electron-builder 的 portable 目标会把双击的 exe 所在目录
+ * 写进 PORTABLE_EXECUTABLE_DIR，把它下面的 data 设为 userData，整包拷到别的机器时
+ * 收藏、缓存、反馈配置一起搬走。目录不可写（只读介质、受保护目录）时保持系统默认位置。
+ */
+function applyPortableUserData(): void {
+  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR
+  if (!portableDir) return
+  const dataDir = join(portableDir, 'data')
+  try {
+    mkdirSync(dataDir, { recursive: true })
+    app.setPath('userData', dataDir)
+    // webview（B 站 / 抖音 / YouTube）的登录态与本地存储也跟着走
+    app.setPath('sessionData', dataDir)
+  } catch {
+    // 落到默认的 %APPDATA%\bd-music，至少应用还能启动
+  }
+}
+
+applyPortableUserData()
 
 // 自定义缓存协议必须在 app ready 之前注册
 mediaCache.registerMediaScheme()
 
 let mainWindow: BrowserWindow | null = null
 
+/** 崩溃日志统一落在 userData/crash.log，方便用户反馈问题时提供 */
+function crashLogPath(): string {
+  return join(app.getPath('userData'), 'crash.log')
+}
+
+function logCrash(scope: string, detail?: unknown): void {
+  try {
+    const text =
+      detail instanceof Error
+        ? detail.stack || detail.message
+        : typeof detail === 'string'
+          ? detail
+          : JSON.stringify(detail)
+    const path = crashLogPath()
+    mkdirSync(dirname(path), { recursive: true })
+    appendFileSync(path, `[${new Date().toISOString()}] ${scope} ${text}\n`, 'utf8')
+  } catch {
+    // 日志写不进去也不能影响主流程
+  }
+}
+
+let crashNoticeShown = false
+
+/** 主进程级异常只提示一次，避免同一个故障反复弹框 */
+function notifyMainCrash(message: string): void {
+  if (crashNoticeShown) return
+  crashNoticeShown = true
+  try {
+    void dialog
+      .showMessageBox({
+        type: 'error',
+        title: 'BD Music 遇到异常',
+        message,
+        detail: `应用会尝试继续运行，详细信息已记录到：\n${crashLogPath()}`
+      })
+      .catch(() => undefined)
+  } catch {
+    // 应用还没 ready 时弹不出窗口，日志已经写过
+  }
+}
+
+// 主进程兜底：未捕获异常 / 未处理的 Promise 拒绝都先落盘，不再让进程静默退出
+process.on('uncaughtException', (error) => {
+  logCrash('uncaughtException', error)
+  notifyMainCrash('主进程出现未捕获异常，部分功能可能不可用。')
+})
+
+process.on('unhandledRejection', (reason) => {
+  logCrash('unhandledRejection', reason)
+})
+
 function appIconPath(): string | undefined {
   const path = app.isPackaged
     ? join(process.resourcesPath, 'icon.png')
     : join(__dirname, '../../build/icon.png')
   return existsSync(path) ? path : undefined
+}
+
+// 自定义背景图：压到合理尺寸后存成 JPEG，避免大图占用内存与存储
+const CUSTOM_BG_MAX_WIDTH = 1920
+
+function customBackgroundPath(): string {
+  return join(app.getPath('userData'), 'custom-background.jpg')
+}
+
+async function readCustomBackground(): Promise<string> {
+  try {
+    const buffer = await fs.readFile(customBackgroundPath())
+    return `data:image/jpeg;base64,${buffer.toString('base64')}`
+  } catch {
+    return ''
+  }
+}
+
+async function chooseCustomBackground(): Promise<string> {
+  if (!mainWindow) return ''
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: '选择背景图片',
+    properties: ['openFile'],
+    filters: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'webp', 'bmp', 'gif'] }]
+  })
+  const file = result.filePaths[0]
+  if (result.canceled || !file) return ''
+  const image = nativeImage.createFromPath(file)
+  if (image.isEmpty()) return ''
+  const { width } = image.getSize()
+  const scaled = width > CUSTOM_BG_MAX_WIDTH ? image.resize({ width: CUSTOM_BG_MAX_WIDTH, quality: 'good' }) : image
+  const jpeg = scaled.toJPEG(88)
+  await fs.writeFile(customBackgroundPath(), jpeg)
+  return `data:image/jpeg;base64,${jpeg.toString('base64')}`
+}
+
+async function clearCustomBackground(): Promise<void> {
+  await fs.rm(customBackgroundPath(), { force: true })
+}
+
+// 内嵌页面缩放：zoomLevel 每 +1 约放大 20%，范围限制在 70% ~ 300% 之间
+const ZOOM_MIN_LEVEL = -3
+const ZOOM_MAX_LEVEL = 5
+const ZOOM_STEP = 0.5
+
+// Chromium 只会把 Ctrl+滚轮 转成 zoom-changed 事件，真正改缩放要应用自己处理
+function applyWheelZoom(contents: Electron.WebContents, direction: 'in' | 'out'): void {
+  const delta = direction === 'in' ? ZOOM_STEP : -ZOOM_STEP
+  const next = Math.min(ZOOM_MAX_LEVEL, Math.max(ZOOM_MIN_LEVEL, contents.getZoomLevel() + delta))
+  contents.setZoomLevel(next)
 }
 
 function createWindow(): void {
@@ -50,6 +173,39 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
+  })
+
+  // 渲染进程崩溃（白屏）：先自动重载，连续崩溃才打断用户
+  let rendererReloads = 0
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    logCrash('render-process-gone', `${details.reason} exitCode=${details.exitCode}`)
+    if (details.reason === 'clean-exit') return
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    rendererReloads += 1
+    if (rendererReloads <= 2) {
+      mainWindow.reload()
+      return
+    }
+    void dialog
+      .showMessageBox(mainWindow, {
+        type: 'error',
+        title: 'BD Music 界面已崩溃',
+        message: '播放界面连续崩溃，已停止自动重载。',
+        detail: `崩溃原因：${details.reason}\n日志：${crashLogPath()}`,
+        buttons: ['重新加载', '退出'],
+        defaultId: 0,
+        cancelId: 1
+      })
+      .then((result) => {
+        if (!mainWindow || mainWindow.isDestroyed()) return
+        if (result.response === 0) {
+          rendererReloads = 0
+          mainWindow.reload()
+        } else {
+          app.quit()
+        }
+      })
+      .catch(() => undefined)
   })
 
   mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximized', true))
@@ -134,11 +290,27 @@ function createWindow(): void {
     })
     contents.on('enter-html-full-screen', () => mainWindow?.setFullScreen(true))
     contents.on('leave-html-full-screen', () => mainWindow?.setFullScreen(false))
+
+    // Ctrl/Cmd + 滚轮缩放内嵌页面，行为对齐浏览器
+    contents.on('zoom-changed', (_zoomEvent, zoomDirection) => {
+      applyWheelZoom(contents, zoomDirection)
+    })
+
+    // Ctrl/Cmd + 0 还原到 100%
+    contents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return
+      if (!input.control && !input.meta) return
+      if (input.key !== '0') return
+      event.preventDefault()
+      contents.setZoomLevel(0)
+    })
   })
 }
 
 function registerIpc(): void {
-  ipcMain.handle('music:home', (_event, profile: TasteProfile | null) => service.getHome(profile))
+  ipcMain.handle('music:home', (_event, profile: TasteProfile | null, batch?: number) =>
+    service.getHome(profile, batch ?? 0)
+  )
   ipcMain.handle('music:search', (_event, keyword: string) => service.searchAll(keyword))
   ipcMain.handle('music:search-songs', (_event, keyword: string, offset: number, limit: number) =>
     service.searchSongsPage(keyword, offset, limit)
@@ -156,8 +328,12 @@ function registerIpc(): void {
     service.getRecommend(profile, page, 30)
   )
   ipcMain.handle('music:radio', (_event, profile: TasteProfile | null) => service.getRadio(profile))
-  ipcMain.handle('music:daily', (_event, profile: TasteProfile | null) => service.getDaily(profile))
-  ipcMain.handle('music:resolve', (_event, song: Song) => service.resolvePlay(song))
+  ipcMain.handle('music:daily', (_event, profile: TasteProfile | null, batch?: number) =>
+    service.getDaily(profile, batch ?? 0)
+  )
+  ipcMain.handle('music:resolve', (_event, song: Song, options?: { warmCache?: boolean }) =>
+    service.resolvePlay(song, options)
+  )
   ipcMain.handle('music:sources', (_event, song: Song, force?: boolean) =>
     service.checkSources(song, Boolean(force))
   )
@@ -172,6 +348,10 @@ function registerIpc(): void {
 
   ipcMain.handle('library:get', () => readLibrary())
   ipcMain.handle('library:save', (_event, data: unknown) => writeLibrary(data))
+
+  ipcMain.handle('background:get', () => readCustomBackground())
+  ipcMain.handle('background:choose', () => chooseCustomBackground())
+  ipcMain.handle('background:clear', () => clearCustomBackground())
 
   ipcMain.handle('cache:info', () => mediaCache.getCacheInfo())
   ipcMain.handle('cache:choose-dir', () => mediaCache.pickCacheDir(mainWindow))
@@ -197,6 +377,17 @@ function registerIpc(): void {
     return undefined
   })
   ipcMain.handle('app:version', () => app.getVersion())
+
+  ipcMain.handle('feedback:send', (_event, content: string) => sendFeedback(content))
+  ipcMain.handle('feedback:config-path', async () => {
+    try {
+      await ensureFeedbackConfig()
+    } catch {
+      // 配置文件格式有误时仍返回路径，交给用户自己修正
+    }
+    return feedbackConfigPath()
+  })
+  ipcMain.handle('feedback:open-config', () => openFeedbackConfig())
 }
 
 // 内嵌视频站使用的独立会话分区（登录态 / Cookie 各自隔离，且不和音乐接口共用）
@@ -277,21 +468,45 @@ function hardenSession(): void {
   })
 }
 
-app.whenReady().then(() => {
-  // macOS 保留系统菜单（Cmd+Q / 复制粘贴等），Windows 隐藏菜单栏
-  if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
-  app.setAppUserModelId('com.bdmusic.desktop')
-  hardenSession()
-  configureEmbedPartitions()
-  mediaCache.registerMediaProtocol()
-  void mediaCache.ensureCacheReady()
-  registerIpc()
-  createWindow()
+// 单实例锁：两个进程同时写 library.json 会互相覆盖收藏和歌单
+const hasSingleInstanceLock = app.requestSingleInstanceLock()
 
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+if (!hasSingleInstanceLock) {
+  // 已有实例在运行：直接退出，把窗口控制权交给已有实例
+  app.quit()
+} else {
+  // 第二个实例被拉起时，唤起并聚焦已有窗口
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      if (app.isReady()) createWindow()
+      return
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    if (!mainWindow.isVisible()) mainWindow.show()
+    mainWindow.focus()
   })
-})
+
+  // GPU / 渲染 / 工具进程退出都记一笔，便于定位白屏和环境问题
+  app.on('child-process-gone', (_event, details) => {
+    logCrash('child-process-gone', `${details.type} ${details.reason} exitCode=${details.exitCode}`)
+  })
+
+  app.whenReady().then(() => {
+    // macOS 保留系统菜单（Cmd+Q / 复制粘贴等），Windows 隐藏菜单栏
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+    app.setAppUserModelId('com.bdmusic.desktop')
+    hardenSession()
+    configureEmbedPartitions()
+    mediaCache.registerMediaProtocol()
+    void mediaCache.ensureCacheReady()
+    registerIpc()
+    createWindow()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
