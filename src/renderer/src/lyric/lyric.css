@@ -2,6 +2,8 @@
    桌面歌词浮窗（独立文档）
    不依赖主窗口的 CSS 变量：色板按 data-theme 自己带，三套主题各一份。
    三种样式由 data-style 切换：minimal 极简单行 / double 双行 / card 卡片。
+   文字颜色由 data-color 覆盖（auto 跟随主题，其余四档各自带描边）。
+   同一份文档还负责右键菜单（body[data-mode='menu']），菜单在独立小窗口里渲染。
    ========================================================================== */
 
 :root {
@@ -12,6 +14,19 @@
   --lyric-card: rgba(10, 19, 42, 0.58);
   --lyric-card-line: rgba(163, 194, 255, 0.22);
   --lyric-size: 28px;
+
+  /* 工具条 / 菜单配色 */
+  --menu-bg: rgba(14, 21, 40, 0.94);
+  --menu-line: rgba(160, 190, 255, 0.18);
+  --menu-text: #eaf1ff;
+  --menu-dim: rgba(214, 228, 255, 0.6);
+  --menu-hover: rgba(122, 162, 255, 0.18);
+  --menu-chip: rgba(255, 255, 255, 0.07);
+  --menu-accent: #4f7cff;
+  --menu-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+
+  /* 歌词上方给悬停工具条留的空档，与主进程 TOOLBAR_SPACE 一致 */
+  --toolbar-space: 36px;
 }
 
 /* 浅色主题「晨雾蓝」：深墨字 + 浅色描边，深色壁纸上也能读清 */
@@ -22,6 +37,15 @@ html[data-theme='light'] {
   --lyric-glow: rgba(255, 255, 255, 0.62);
   --lyric-card: rgba(255, 255, 255, 0.66);
   --lyric-card-line: rgba(30, 64, 120, 0.16);
+
+  --menu-bg: rgba(250, 252, 255, 0.96);
+  --menu-line: rgba(30, 64, 120, 0.16);
+  --menu-text: #1a2942;
+  --menu-dim: rgba(26, 41, 66, 0.6);
+  --menu-hover: rgba(61, 108, 240, 0.12);
+  --menu-chip: rgba(30, 64, 120, 0.07);
+  --menu-accent: #3d6cf0;
+  --menu-shadow: 0 4px 14px rgba(24, 44, 88, 0.24);
 }
 
 /* 拟物主题「Apple Music」：纯白字 + 玫瑰色卡片边 */
@@ -32,6 +56,45 @@ html[data-theme='skeuo'] {
   --lyric-glow: rgba(0, 0, 0, 0.68);
   --lyric-card: rgba(24, 22, 24, 0.6);
   --lyric-card-line: rgba(255, 255, 255, 0.14);
+
+  --menu-bg: rgba(26, 24, 26, 0.92);
+  --menu-line: rgba(255, 255, 255, 0.14);
+  --menu-text: #fff6f8;
+  --menu-dim: rgba(255, 240, 244, 0.6);
+  --menu-hover: rgba(255, 255, 255, 0.1);
+  --menu-chip: rgba(255, 255, 255, 0.08);
+  --menu-accent: #ff6f91;
+  --menu-shadow: 0 4px 14px rgba(0, 0, 0, 0.46);
+}
+
+/* ---------- 四档固定文字色：都配深色描边 + 暗投影，浅色桌面上也读得清 ---------- */
+
+html[data-color='white'] {
+  --lyric-text: #ffffff;
+  --lyric-sub: rgba(255, 255, 255, 0.68);
+  --lyric-stroke: rgba(6, 10, 20, 0.62);
+  --lyric-glow: rgba(4, 8, 18, 0.6);
+}
+
+html[data-color='lemon'] {
+  --lyric-text: #ffe9a3;
+  --lyric-sub: rgba(255, 233, 163, 0.66);
+  --lyric-stroke: rgba(46, 30, 0, 0.66);
+  --lyric-glow: rgba(34, 22, 0, 0.62);
+}
+
+html[data-color='pink'] {
+  --lyric-text: #ffc6dc;
+  --lyric-sub: rgba(255, 198, 220, 0.66);
+  --lyric-stroke: rgba(52, 10, 28, 0.62);
+  --lyric-glow: rgba(40, 6, 22, 0.6);
+}
+
+html[data-color='ice'] {
+  --lyric-text: #c6e6ff;
+  --lyric-sub: rgba(198, 230, 255, 0.66);
+  --lyric-stroke: rgba(4, 20, 40, 0.62);
+  --lyric-glow: rgba(2, 14, 32, 0.6);
 }
 
 html,
@@ -49,22 +112,40 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 歌词文档只显示歌词舞台，菜单文档只显示菜单 */
+body[data-mode='lyric'] #menu {
+  display: none;
+}
+
+body[data-mode='menu'] #stage {
+  display: none;
+}
+
+#stage {
+  position: relative;
+  height: 100%;
+}
+
 #lyric {
   box-sizing: border-box;
   height: 100%;
-  padding: 4px 10px;
+  /* 顶部空档留给悬停工具条，歌词本体仍在剩余区域里居中 */
+  padding: var(--toolbar-space) 10px 4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  /* 未锁定时整块区域都可以拖动窗口 */
-  -webkit-app-region: drag;
+  /* 拖拽由渲染层接管：原生拖拽区会把右键一起吞掉，右键菜单就收不到了 */
+  cursor: grab;
   user-select: none;
   transition: opacity 0.24s ease;
 }
 
-/* 锁定后交给主进程做鼠标穿透，这里同时取消拖拽区域 */
+html[data-dragging='true'] #lyric {
+  cursor: grabbing;
+}
+
 html[data-locked='true'] #lyric {
-  -webkit-app-region: no-drag;
+  cursor: default;
 }
 
 .is-paused {
@@ -143,7 +224,12 @@ html[data-style='card'] .lyric-lines {
 }
 
 html[data-style='card'] .line-main {
+  -webkit-text-stroke: 0.4px var(--lyric-stroke);
   text-shadow: 0 1px 12px var(--lyric-glow);
+}
+
+html[data-style='card'] .line-sub {
+  text-shadow: 0 1px 8px var(--lyric-glow);
 }
 
 /* ---------- 暂无歌词 ---------- */
@@ -158,4 +244,259 @@ html[data-style='card'] .line-main {
 
 .is-empty .line-sub {
   display: none;
+}
+
+/* ==========================================================================
+   悬停工具条：鼠标进入歌词窗口时在上方正中淡入
+   ========================================================================== */
+
+.lyric-toolbar {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--menu-line);
+  background: var(--menu-bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.26);
+  opacity: 0;
+  visibility: hidden;
+  transform: translate(-50%, -6px);
+  transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
+  pointer-events: none;
+}
+
+html[data-hover='true'] .lyric-toolbar {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  pointer-events: auto;
+}
+
+/* 锁定后窗口整块鼠标穿透，工具条不出现，免得点了没反应 */
+html[data-locked='true'] .lyric-toolbar {
+  display: none;
+}
+
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--menu-text);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.tool-btn:hover {
+  background: var(--menu-hover);
+}
+
+.tool-btn:active {
+  transform: scale(0.94);
+}
+
+.tool-btn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tool-font {
+  gap: 1px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.tool-font svg {
+  stroke-width: 2;
+}
+
+.tool-sep {
+  width: 1px;
+  height: 12px;
+  margin: 0 3px;
+  background: var(--menu-line);
+}
+
+/* ==========================================================================
+   右键菜单（独立文档，body[data-mode='menu']）
+   ========================================================================== */
+
+body[data-mode='menu'] {
+  /* 留一圈透明边，圆角与投影才不会被窗口边缘切掉（与 menu.ts 的 MENU_MARGIN 一致） */
+  box-sizing: border-box;
+  padding: 16px;
+  cursor: default;
+  user-select: none;
+}
+
+.lyric-menu {
+  box-sizing: border-box;
+  width: 250px;
+  padding: 8px;
+  border-radius: 14px;
+  border: 1px solid var(--menu-line);
+  background: var(--menu-bg);
+  box-shadow: var(--menu-shadow);
+  color: var(--menu-text);
+  font-size: 12.5px;
+  line-height: 1.2;
+}
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 9px;
+}
+
+.menu-row:hover {
+  background: var(--menu-hover);
+}
+
+.menu-label {
+  flex: none;
+  color: var(--menu-dim);
+  font-size: 12px;
+}
+
+.menu-step {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.menu-step-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--menu-line);
+  border-radius: 7px;
+  background: var(--menu-chip);
+  color: var(--menu-text);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.menu-step-btn:hover {
+  background: var(--menu-hover);
+}
+
+.menu-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.menu-step-value {
+  min-width: 26px;
+  text-align: center;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-chips {
+  display: flex;
+  gap: 4px;
+}
+
+.menu-chip {
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: var(--menu-chip);
+  color: var(--menu-text);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.menu-chip:hover {
+  background: var(--menu-hover);
+}
+
+.menu-chip.is-active {
+  background: var(--menu-accent);
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+
+.menu-swatches {
+  display: flex;
+  gap: 7px;
+}
+
+.menu-swatch {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid rgba(0, 0, 0, 0.28);
+  border-radius: 50%;
+  background: var(--swatch, transparent);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+
+.menu-swatch.is-auto {
+  background: linear-gradient(135deg, #ffffff 0 48%, #16233d 48% 100%);
+}
+
+.menu-swatch.is-active {
+  outline: 2px solid var(--menu-accent);
+  outline-offset: 1px;
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 6px 8px;
+  background: var(--menu-line);
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--menu-text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.menu-item:hover {
+  background: var(--menu-hover);
+}
+
+.menu-item-icon {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.62;
 }

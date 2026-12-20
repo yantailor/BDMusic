@@ -493,7 +493,15 @@ function registerIpc(): void {
   ipcMain.handle('lyric:set-style', (_event, style: string) => lyric.setLyricStyle(style))
   ipcMain.handle('lyric:set-font-size', (_event, size: number) => lyric.setLyricFontSize(size))
   ipcMain.handle('lyric:set-theme', (_event, theme: string) => lyric.setLyricTheme(theme))
+  ipcMain.handle('lyric:set-color', (_event, color: string) => lyric.setLyricColor(color))
   ipcMain.on('lyric:push', (_event, payload: lyric.LyricWindowPayload | null) => lyric.pushLyric(payload))
+  // 歌词窗口就地控制：拖动、右键菜单
+  ipcMain.on('lyric:move', (_event, x: number, y: number) => lyric.moveLyricWindow(Number(x), Number(y)))
+  ipcMain.handle('lyric:menu-open', (_event, anchor?: { x: number; y: number }) => lyric.openLyricMenu(anchor))
+  ipcMain.on('lyric:menu-fit', (_event, width: number, height: number) =>
+    lyric.fitLyricMenu(Number(width), Number(height))
+  )
+  ipcMain.on('lyric:menu-close', () => lyric.closeLyricMenu())
 
   ipcMain.handle('app:open-external', (_event, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url)

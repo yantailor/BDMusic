@@ -10,12 +10,85 @@
     <title>BD Music 桌面歌词</title>
   </head>
   <body>
-    <div id="lyric" class="lyric-surface">
-      <div class="lyric-lines">
-        <div id="line-main" class="line-main"></div>
-        <div id="line-sub" class="line-sub"></div>
+    <!-- 歌词浮窗本体：上面留一条空档给悬停工具条，下面居中放歌词 -->
+    <div id="stage">
+      <div id="toolbar" class="lyric-toolbar" role="toolbar" aria-label="歌词快捷控制">
+        <button type="button" class="tool-btn tool-font" data-act="font-down" title="字号减小" aria-label="字号减小">
+          A<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1.5 5h7" /></svg>
+        </button>
+        <button type="button" class="tool-btn tool-font" data-act="font-up" title="字号增大" aria-label="字号增大">
+          A<svg viewBox="0 0 10 10" width="8" height="8" aria-hidden="true"><path d="M1.5 5h7M5 1.5v7" /></svg>
+        </button>
+        <span class="tool-sep"></span>
+        <button type="button" class="tool-btn" data-act="style" title="切换样式" aria-label="切换样式">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M2.5 4.2h11M2.5 8h7.4M2.5 11.8h9.6" />
+          </svg>
+        </button>
+        <button type="button" class="tool-btn" data-act="lock" title="锁定后鼠标穿透" aria-label="锁定歌词窗口">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <rect x="3.4" y="7" width="9.2" height="6.4" rx="1.6" />
+            <path d="M5.7 7V5.4a2.3 2.3 0 0 1 4.6 0V7" />
+          </svg>
+        </button>
+        <button type="button" class="tool-btn" data-act="close" title="关闭桌面歌词" aria-label="关闭桌面歌词">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" />
+          </svg>
+        </button>
+      </div>
+      <div id="lyric" class="lyric-surface">
+        <div class="lyric-lines">
+          <div id="line-main" class="line-main"></div>
+          <div id="line-sub" class="line-sub"></div>
+        </div>
       </div>
     </div>
+
+    <!-- 右键菜单本体：独立小窗口里渲染，主进程按光标位置摆放 -->
+    <div id="menu" class="lyric-menu" role="menu" aria-label="歌词设置">
+      <div class="menu-row">
+        <span class="menu-label">字号</span>
+        <div class="menu-step">
+          <button type="button" class="menu-step-btn" data-act="font-down" aria-label="字号减小">−</button>
+          <span id="menu-size" class="menu-step-value">28</span>
+          <button type="button" class="menu-step-btn" data-act="font-up" aria-label="字号增大">+</button>
+        </div>
+      </div>
+      <div class="menu-row">
+        <span class="menu-label">样式</span>
+        <div id="menu-styles" class="menu-chips">
+          <button type="button" class="menu-chip" data-style="minimal">极简</button>
+          <button type="button" class="menu-chip" data-style="double">双行</button>
+          <button type="button" class="menu-chip" data-style="card">卡片</button>
+        </div>
+      </div>
+      <div class="menu-row">
+        <span class="menu-label">颜色</span>
+        <div id="menu-colors" class="menu-swatches">
+          <button type="button" class="menu-swatch is-auto" data-color="auto" title="跟随主题" aria-label="跟随主题"></button>
+          <button type="button" class="menu-swatch" data-color="white" title="白色" aria-label="白色" style="--swatch: #ffffff"></button>
+          <button type="button" class="menu-swatch" data-color="lemon" title="浅黄" aria-label="浅黄" style="--swatch: #ffe9a3"></button>
+          <button type="button" class="menu-swatch" data-color="pink" title="粉色" aria-label="粉色" style="--swatch: #ffc6dc"></button>
+          <button type="button" class="menu-swatch" data-color="ice" title="冰蓝" aria-label="冰蓝" style="--swatch: #c6e6ff"></button>
+        </div>
+      </div>
+      <div class="menu-sep"></div>
+      <button type="button" class="menu-item" data-act="lock">
+        <span>锁定歌词窗口</span>
+        <svg class="menu-item-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <rect x="3.4" y="7" width="9.2" height="6.4" rx="1.6" />
+          <path d="M5.7 7V5.4a2.3 2.3 0 0 1 4.6 0V7" />
+        </svg>
+      </button>
+      <button type="button" class="menu-item" data-act="close">
+        <span>关闭桌面歌词</span>
+        <svg class="menu-item-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+          <path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6" />
+        </svg>
+      </button>
+    </div>
+
     <script type="module" src="/src/lyric/main.ts"></script>
   </body>
 </html>

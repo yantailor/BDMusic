@@ -17,6 +17,7 @@ import type { LyricStyle, LyricWindowState } from '../../../main/lyric-window'
 import BackgroundPicker from '../components/BackgroundPicker'
 import { ConfirmDialog } from '../components/Dialogs'
 import Slider from '../components/Slider'
+import { UpdateDialog } from '../components/UpdatePrompt'
 import {
   SHORTCUT_DEFS,
   comboFromEvent,
@@ -27,7 +28,7 @@ import {
 } from '../shortcuts'
 import { useAppStore } from '../store'
 import { BACKGROUNDS } from '../backgrounds'
-import type { CacheInfo } from '../types'
+import type { CacheInfo, UpdateInfo } from '../types'
 import { cn, formatBytes } from '../utils'
 
 const LIMITS = [512 * 1024 * 1024, 1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024, 8 * 1024 * 1024 * 1024]
@@ -137,6 +138,8 @@ export default function SettingsPage() {
   const [info, setInfo] = useState<CacheInfo | null>(null)
   const [version, setVersion] = useState('')
   const [busy, setBusy] = useState('')
+  const [checking, setChecking] = useState(false)
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [capturingId, setCapturingId] = useState<ShortcutId | null>(null)
   const setCapturing = useCallback((id: ShortcutId | null) => setCapturingId(id), [])
@@ -195,6 +198,30 @@ export default function SettingsPage() {
       .then((value) => setVersion(value))
       .catch(() => setVersion(''))
   }, [])
+
+  // 手动检查更新：不看「不再提醒」记录，也不写入它
+  const checkUpdates = useCallback(async (): Promise<void> => {
+    if (checking) return
+    setChecking(true)
+    try {
+      if (typeof window.bdMusic?.checkUpdate !== 'function') {
+        showToast('检查更新失败，请稍后再试')
+        return
+      }
+      const result = await window.bdMusic.checkUpdate()
+      if (result.status === 'update') {
+        setUpdateInfo(result.info)
+      } else if (result.status === 'latest') {
+        showToast(`已是最新版本 v${result.currentVersion}`)
+      } else {
+        showToast('检查更新失败，请稍后再试')
+      }
+    } catch {
+      showToast('检查更新失败，请稍后再试')
+    } finally {
+      setChecking(false)
+    }
+  }, [checking, showToast])
 
   const changeDir = async (): Promise<void> => {
     if (busy) return
@@ -287,9 +314,15 @@ export default function SettingsPage() {
           <span className="badge badge-blue" title="当前运行的版本号">
             版本 v{version || '读取中…'}
           </span>
-          <button className="ghost-btn" onClick={() => void refresh()} disabled={Boolean(busy)}>
-            <RotateCw size={14} />
-            刷新
+          <button
+            className="ghost-btn"
+            onClick={() => void checkUpdates()}
+            disabled={checking}
+            title="检查更新"
+            aria-label="检查更新"
+          >
+            {checking ? <Loader2 size={14} className="spin" /> : <RotateCw size={14} />}
+            {checking ? '检查中…' : '刷新'}
           </button>
         </div>
       </div>
@@ -554,6 +587,10 @@ export default function SettingsPage() {
           </div>
         </div>
       </section>
+
+      {updateInfo && (
+        <UpdateDialog info={updateInfo} onClose={() => setUpdateInfo(null)} allowSkip={false} />
+      )}
 
       {confirmOpen && (
         <ConfirmDialog

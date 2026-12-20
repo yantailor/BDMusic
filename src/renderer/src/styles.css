@@ -3823,16 +3823,12 @@ a {
 .player-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 20px;
 }
 
 .player-controls .icon-btn {
   width: 28px;
   height: 28px;
-}
-
-.mode-btn {
-  color: var(--muted-2);
 }
 
 .mode-select {
@@ -3841,15 +3837,22 @@ a {
   align-items: center;
 }
 
-.player-controls .mode-btn {
+.mode-btn {
   width: auto;
   height: 28px;
   padding: 0 4px 0 6px;
   gap: 1px;
+  color: var(--muted);
 }
 
 .mode-caret {
   opacity: 0.65;
+}
+
+.mode-btn:focus-visible,
+.mode-menu-item:focus-visible {
+  outline: 1px solid rgba(146, 186, 255, 0.7);
+  outline-offset: 2px;
 }
 
 .mode-menu,
@@ -3872,6 +3875,13 @@ a {
   left: 50%;
   transform: translateX(-50%);
   min-width: 136px;
+}
+
+/* 播放条右下角的播放模式菜单：贴着音量组右缘向上弹出，避免被窗口裁切 */
+.player-right .mode-menu {
+  left: auto;
+  right: 0;
+  transform: none;
 }
 
 .avatar-menu {
@@ -3980,7 +3990,7 @@ a {
 }
 
 .queue-btn {
-  margin-left: 3px;
+  margin-left: 8px;
 }
 
 .queue-count {

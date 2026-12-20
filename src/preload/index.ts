@@ -1,13 +1,14 @@
 ﻿import { contextBridge, ipcRenderer } from 'electron'
 import type { FeedbackResult } from '../main/feedback'
 import type {
+  LyricColor,
   LyricWindowPayload,
   LyricStyle,
   LyricTheme,
   LyricWindowState
 } from '../main/lyric-window'
 import type { MediaCommand, ShortcutStatus } from '../main/shortcuts'
-import type { UpdateInfo } from '../main/update'
+import type { UpdateCheckResult } from '../main/update'
 import type {
   AlbumPageData,
   ArtistPageData,
@@ -72,7 +73,7 @@ const api = {
   isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
-  checkUpdate: (): Promise<UpdateInfo | null> => ipcRenderer.invoke('update:check'),
+  checkUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke('update:check'),
   sendFeedback: (content: string): Promise<FeedbackResult> => ipcRenderer.invoke('feedback:send', content),
   syncShortcuts: (map: Record<string, string>): Promise<ShortcutStatus> =>
     ipcRenderer.invoke('shortcuts:sync', map),
@@ -84,6 +85,15 @@ const api = {
   setLyricStyle: (style: LyricStyle): Promise<void> => ipcRenderer.invoke('lyric:set-style', style),
   setLyricFontSize: (size: number): Promise<void> => ipcRenderer.invoke('lyric:set-font-size', size),
   setLyricTheme: (theme: LyricTheme): Promise<void> => ipcRenderer.invoke('lyric:set-theme', theme),
+  setLyricColor: (color: LyricColor): Promise<void> => ipcRenderer.invoke('lyric:set-color', color),
+  /** 歌词窗口拖动：拖拽区会吞掉右键，改由渲染层按住指针、逐帧把窗口位置交给主进程 */
+  moveLyricWindow: (x: number, y: number): void => ipcRenderer.send('lyric:move', x, y),
+  /** 打开歌词右键菜单（主进程按右键落点摆一个独立小窗口） */
+  openLyricMenu: (anchor?: { x: number; y: number }): Promise<void> =>
+    ipcRenderer.invoke('lyric:menu-open', anchor),
+  /** 菜单量好自身尺寸后回报，主进程据此定窗口大小 */
+  fitLyricMenu: (width: number, height: number): void => ipcRenderer.send('lyric:menu-fit', width, height),
+  closeLyricMenu: (): void => ipcRenderer.send('lyric:menu-close'),
   /** 主窗口把「当前行 / 译文 / 下一行 / 播放状态」交给主进程，再转给歌词窗口 */
   pushLyric: (payload: LyricWindowPayload): void => ipcRenderer.send('lyric:push', payload),
   onLyricState: (callback: (state: LyricWindowState) => void): (() => void) => {
