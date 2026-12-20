@@ -1,13 +1,12 @@
 import { CalendarDays, Disc3, ListPlus, Music2, Play, Star, UserRound } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { playArtistById } from '../actions'
+import { playAllWithQueueFill, playArtistById } from '../actions'
 import { AlbumCard, EmptyState, NoCopyright, PageLoading } from '../components/Cards'
 import Cover from '../components/Cover'
-import SongTable, { LoadMoreBar, SongGrid } from '../components/SongTable'
-import { playSongs } from '../player'
+import SongTable, { LoadMoreBar, SongGrid, useProgressiveList } from '../components/SongTable'
 import { useAppStore } from '../store'
 import type { AlbumSummary, ArtistPageData, Song } from '../types'
-import { cn, formatCount } from '../utils'
+import { cn, coverCacheUrl, formatCount } from '../utils'
 
 type ArtistTab = 'featured' | 'songs' | 'albums' | 'detail'
 type AlbumFilter = 'all' | 'studio' | 'ep' | 'live'
@@ -30,12 +29,6 @@ function classifyAlbumFilter(a: AlbumSummary): AlbumFilter {
   if (t === 'ep' || t === 'single') return 'ep'
   if (t === '专辑' || t === 'album') return 'studio'
   return 'all'
-}
-
-function fmtDate(ts?: number): string {
-  if (!ts) return ''
-  const d = new Date(ts)
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 export default function ArtistPage() {
@@ -119,9 +112,19 @@ export default function ArtistPage() {
     return filtered
   }, [data?.albums, albumFilter, albumSort])
 
+  // 歌曲列表会随翻页累计到上千首：先挂载前 80 行，切回本 Tab 时也从头分批
+  const {
+    visible: visibleSongs,
+    loaded: loadedSongs,
+    hasMore: songsLocalMore,
+    loadMore: revealMoreSongs
+  } = useProgressiveList(songs, 80, `${id}:${tab}`)
+
   const artist = data?.artist || null
   const name = artist?.name || route.title || '未知歌手'
   const available = Boolean(data?.available && artist)
+  /** Hero 模糊背景走本地封面缓存，避免与头像重复下载 */
+  const artistBackdrop = coverCacheUrl(artist?.picUrl)
   /** 歌曲总数：优先用歌曲接口返回的总数（更贴近真实可翻页数量） */
   const songsCount = songsTotal || artist?.musicSize || data?.songs?.length || 0
 
@@ -157,6 +160,17 @@ export default function ArtistPage() {
         songsInFlight.current = false
       }
     }
+  }
+
+  /** 底部加载更多：先放出已累计的行，行全部露出后再拉下一页，点击总有可见变化 */
+  const loadMoreSongs = async (): Promise<void> => {
+    if (songsLocalMore) {
+      revealMoreSongs()
+      return
+    }
+    if (!songsHasMore) return
+    await loadSongsPage(false)
+    revealMoreSongs()
   }
 
   // 切到「歌曲」Tab 时才拉第一页
@@ -200,38 +214,15 @@ export default function ArtistPage() {
       store.showToast('该歌手暂无可播放的歌曲')
       return
     }
-    playSongs(first, 0)
-    if (first.length >= total) {
-      store.showToast(`开始播放「${name}」全部 ${first.length} 首`)
-      return
-    }
-
-    store.showToast(`开始播放，正在后台载入全部 ${total} 首…`)
-    const anchor = first[0].id
-    const added = new Set(first.map((song) => song.id))
-    let offset = first.length
-    while (offset < total) {
-      const page = await window.bdMusic
-        .getArtistSongs(id, offset, SONGS_PAGE_SIZE)
-        .catch(() => null)
-      if (token !== playAllSeq.current) return
-      if (!page) {
-        store.showToast(`已载入 ${added.size} 首，剩余歌曲载入失败`)
-        return
-      }
-      const latest = useAppStore.getState()
-      // 队列已被用户换成别的歌单时停止补全，避免污染当前播放
-      if (latest.queue[0]?.id !== anchor) return
-      const fresh = page.songs.filter((song) => !added.has(song.id))
-      for (const song of fresh) added.add(song.id)
-      if (fresh.length) latest.appendQueue(fresh)
-      if (!page.songs.length || !page.hasMore) break
-      offset += page.songs.length
-    }
-    if (token === playAllSeq.current) {
-      const latest = useAppStore.getState()
-      if (latest.queue[0]?.id === anchor) latest.showToast(`已将全部 ${added.size} 首加入播放队列`)
-    }
+    await playAllWithQueueFill({
+      firstPage: first,
+      total,
+      fetchPage: (offset, limit) => window.bdMusic.getArtistSongs(id, offset, limit),
+      pageSize: SONGS_PAGE_SIZE,
+      isStale: () => token !== playAllSeq.current,
+      isLatest: () => token === playAllSeq.current,
+      allLoadedText: `开始播放「${name}」全部 ${first.length} 首`
+    })
   }
 
   if (loading) return <PageLoading rows={12} />
@@ -249,7 +240,7 @@ export default function ArtistPage() {
       <div className="artist-head">
         <div
           className="artist-head-bg"
-          style={artist?.picUrl ? { backgroundImage: `url("${artist.picUrl}")` } : undefined}
+          style={artistBackdrop ? { backgroundImage: `url("${artistBackdrop}")` } : undefined}
         />
         <div className="artist-head-shade" />
         <div className="artist-head-inner">
@@ -327,7 +318,10 @@ export default function ArtistPage() {
       </div>
 
       {!available && (
-        <NoCopyright detail="第三方接口暂未返回该歌手的详细信息，请稍后再试或搜索其他歌手" />
+        <NoCopyright
+          title="暂无歌手信息"
+          detail="第三方接口暂未返回该歌手的详细信息，请稍后再试或搜索其他歌手"
+        />
       )}
 
       {/* ===== 精选 Tab ===== */}
@@ -344,7 +338,7 @@ export default function ArtistPage() {
               <SongGrid songs={data.songs.slice(0, 12)} emptyText="暂无精选歌曲" />
             </div>
           ) : (
-            <NoCopyright detail="第三方接口暂未返回精选歌曲" />
+            <NoCopyright title="暂无精选歌曲" detail="第三方接口暂未返回精选歌曲" />
           )}
         </section>
       )}
@@ -373,6 +367,7 @@ export default function ArtistPage() {
 
           {songsError && !songs.length ? (
             <NoCopyright
+              title="歌曲列表加载失败"
               detail={songsError}
               action={
                 <button className="ghost-btn" onClick={() => void loadSongsPage(true)}>
@@ -383,17 +378,17 @@ export default function ArtistPage() {
           ) : (
             <>
               <SongTable
-                songs={songs}
+                songs={visibleSongs}
                 context={songs}
                 showAlbum
                 emptyText={songsLoading ? '正在加载歌曲…' : '暂无歌曲'}
               />
               <LoadMoreBar
-                loaded={songs.length}
+                loaded={loadedSongs}
                 total={songsCount}
-                hasMore={songsHasMore}
+                hasMore={songsLocalMore || songsHasMore}
                 loading={songsLoading}
-                onLoadMore={() => void loadSongsPage(false)}
+                onLoadMore={() => void loadMoreSongs()}
                 unit="首"
               />
             </>
@@ -449,7 +444,10 @@ export default function ArtistPage() {
               ))}
             </div>
           ) : (
-            <NoCopyright detail={albumFilter === 'all' ? '该歌手暂无可展示的专辑' : '该分类下暂无专辑'} />
+            <NoCopyright
+              title="暂无专辑"
+              detail={albumFilter === 'all' ? '该歌手暂无可展示的专辑' : '该分类下暂无专辑'}
+            />
           )}
         </section>
       )}

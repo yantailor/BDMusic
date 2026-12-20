@@ -1,5 +1,5 @@
 import { CalendarDays, ListPlus, Play, RefreshCw } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EmptyState, PageLoading } from '../components/Cards'
 import Cover from '../components/Cover'
 import SongTable from '../components/SongTable'
@@ -12,18 +12,25 @@ export default function DailyPage() {
   const [songs, setSongs] = useState<Song[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // 每次点「刷新」+1，主进程据此换一批结果
+  const batchRef = useRef(0)
+  // 连点刷新时只认最后一次请求，旧响应直接丢弃
+  const requestId = useRef(0)
 
-  const load = async (): Promise<void> => {
+  const load = async (refresh = false): Promise<void> => {
+    if (refresh) batchRef.current += 1
+    const id = ++requestId.current
     setLoading(true)
     setError('')
     try {
-      const data = await window.bdMusic.getDaily(buildTasteProfile(useAppStore.getState()))
+      const data = await window.bdMusic.getDaily(buildTasteProfile(useAppStore.getState()), batchRef.current)
+      if (id !== requestId.current) return
       setSongs(data)
       if (!data.length) setError('今日推荐暂时没有内容')
     } catch {
-      setError('今日推荐加载失败，请检查网络')
+      if (id === requestId.current) setError('今日推荐加载失败，请检查网络')
     } finally {
-      setLoading(false)
+      if (id === requestId.current) setLoading(false)
     }
   }
 
@@ -66,9 +73,9 @@ export default function DailyPage() {
               <ListPlus size={16} />
               加入队列
             </button>
-            <button className="ghost-btn" onClick={() => void load()} disabled={loading}>
+            <button className="ghost-btn" onClick={() => void load(true)} disabled={loading}>
               <RefreshCw size={15} className={loading ? 'spin' : ''} />
-              刷新
+              换一批
             </button>
           </div>
         </div>

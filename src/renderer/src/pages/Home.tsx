@@ -1,5 +1,5 @@
 import { ArrowRight, ListPlus, Play, Radio, RefreshCw, Sparkles } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { playPlaylistById } from '../actions'
 import Cover from '../components/Cover'
 import { ChartCard, EmptyState, PageLoading, PlaylistCard, SectionHead } from '../components/Cards'
@@ -7,7 +7,7 @@ import { SongGrid } from '../components/SongTable'
 import SkeuoHome from '../components/SkeuoHome'
 import { buildTasteProfile, useAppStore } from '../store'
 import type { HomeData } from '../types'
-import { formatCount } from '../utils'
+import { coverCacheUrl, formatCount } from '../utils'
 
 function greeting(): string {
   const hour = new Date().getHours()
@@ -24,22 +24,34 @@ export default function HomePage() {
   const [data, setData] = useState<HomeData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // 每次「换一批灵感」递增，透传给主进程换缓存键与推荐池
+  const batchRef = useRef(0)
+  // 连点刷新时只认最后一次请求，旧响应直接丢弃
+  const requestId = useRef(0)
 
   const load = async (): Promise<void> => {
+    const id = ++requestId.current
     setLoading(true)
     setError('')
     try {
       const profile = buildTasteProfile(useAppStore.getState())
-      const result = await window.bdMusic.getHome(profile)
+      const result = await window.bdMusic.getHome(profile, batchRef.current)
+      if (id !== requestId.current) return
       setData(result)
       if (!result.hero && !result.playlists.length && !result.daily.length) {
         setError('内容加载失败，请检查网络后重试')
       }
     } catch {
-      setError('内容加载失败，请检查网络后重试')
+      if (id === requestId.current) setError('内容加载失败，请检查网络后重试')
     } finally {
-      setLoading(false)
+      if (id === requestId.current) setLoading(false)
     }
+  }
+
+  /** 换一批：推进批次号后再请求，避免命中上一批缓存 */
+  const refresh = (): void => {
+    batchRef.current += 1
+    void load()
   }
 
   useEffect(() => {
@@ -47,7 +59,7 @@ export default function HomePage() {
   }, [])
 
   if (theme === 'skeuo') {
-    return <SkeuoHome data={data} loading={loading} error={error} onReload={() => void load()} />
+    return <SkeuoHome data={data} loading={loading} error={error} onReload={refresh} />
   }
 
   if (loading && !data) return <PageLoading rows={9} />
@@ -70,6 +82,8 @@ export default function HomePage() {
 
   const hero = data?.hero
   const heroCover = hero?.cover || data?.daily[0]?.picUrl
+  /** 首屏模糊背景复用本地封面缓存，避免与封面卡片重复下载 */
+  const heroBackdrop = coverCacheUrl(heroCover)
   const heroDescription =
     hero?.description?.replace(/\s+/g, ' ').slice(0, 70) ||
     '把你的听歌口味交给算法，今天也听点不一样的。'
@@ -87,7 +101,7 @@ export default function HomePage() {
             {data?.dailyDate || ''} · 已根据你的听歌记录生成 {data?.daily.length || 0} 首今日精选
           </p>
         </div>
-        <button className="ghost-btn" onClick={() => void load()} disabled={loading}>
+        <button className="ghost-btn" onClick={refresh} disabled={loading}>
           <RefreshCw size={15} className={loading ? 'spin' : ''} />
           换一批灵感
         </button>
@@ -95,7 +109,7 @@ export default function HomePage() {
 
       <section className="hero-grid">
         <div className="hero-main">
-          {heroCover && <div className="hero-bg" style={{ backgroundImage: `url("${heroCover}")` }} />}
+          {heroBackdrop && <div className="hero-bg" style={{ backgroundImage: `url("${heroBackdrop}")` }} />}
           <div className="hero-shade" />
           <div className="hero-content">
             <span className="hero-eyebrow">
@@ -185,7 +199,7 @@ export default function HomePage() {
 
       {Boolean(data?.playlists.length) && (
         <section className="section">
-          <SectionHead title="推荐歌单" subtitle="编辑精选 · 第三方接口" onMore={() => navigate({ page: 'search' })} />
+          <SectionHead title="推荐歌单" subtitle="来自第三方接口" onMore={() => navigate({ page: 'search' })} />
           <div className="card-grid">
             {data?.playlists.slice(0, 12).map((item) => (
               <PlaylistCard key={item.id} item={item} />
@@ -196,7 +210,7 @@ export default function HomePage() {
 
       {Boolean(data?.charts.length) && (
         <section className="section">
-          <SectionHead title="热门榜单" subtitle="实时更新" onMore={() => navigate({ page: 'search' })} />
+          <SectionHead title="热门榜单" onMore={() => navigate({ page: 'search' })} />
           <div className="chart-grid">
             {data?.charts.slice(0, 6).map((item) => (
               <ChartCard key={item.id} item={item} />

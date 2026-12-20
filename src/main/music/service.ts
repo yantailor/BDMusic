@@ -1,3 +1,4 @@
+import { fnvHash } from '../../shared/hash'
 import { cached } from './cache'
 import { getCachedAudioUrl, readLyricCache, warmAudioCache, writeLyricCache } from '../media-cache'
 import { getMetingLyric } from './meting'
@@ -63,15 +64,6 @@ function todayKey(): string {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 }
 
-function hashString(text: string): number {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return Math.abs(h)
-}
-
 function uniqueSongs(songs: Song[]): Song[] {
   const seen = new Set<string>()
   const output: Song[] = []
@@ -96,7 +88,7 @@ function interleave(lists: Song[][]): Song[] {
 
 function seededShuffle<T>(items: T[], seed: string): T[] {
   const arr = [...items]
-  let state = hashString(seed) || 1
+  let state = fnvHash(seed) || 1
   const random = (): number => {
     state ^= state << 13
     state ^= state >>> 7
@@ -111,7 +103,7 @@ function seededShuffle<T>(items: T[], seed: string): T[] {
 }
 
 function pickDefaultSeeds(date: string, count = 3): string[] {
-  const start = hashString(date) % DEFAULT_SEEDS.length
+  const start = fnvHash(date) % DEFAULT_SEEDS.length
   return Array.from({ length: count }, (_, i) => DEFAULT_SEEDS[(start + i) % DEFAULT_SEEDS.length])
 }
 
@@ -124,7 +116,7 @@ export function pickSeeds(profile?: TasteProfile | null): string[] {
 function discoverySeed(seeds: string[], page: number): string | null {
   const pool = DEFAULT_SEEDS.filter((item) => !seeds.includes(item))
   if (!pool.length) return null
-  return pool[(hashString(`${todayKey()}:${page}`) + page) % pool.length]
+  return pool[(fnvHash(`${todayKey()}:${page}`) + page) % pool.length]
 }
 
 async function searchWithFallback(keyword: string, limit: number, offset: number): Promise<Song[]> {
@@ -269,14 +261,16 @@ export async function searchPlaylistsPage(
   return netease.searchPlaylistsPage(kw, offset, limit)
 }
 
-async function buildDaily(profile?: TasteProfile | null): Promise<Song[]> {
+// batch > 0 表示用户点了「刷新」：换一页搜索结果并用新的批次洗牌，避免每次都拿到同一批
+async function buildDaily(profile?: TasteProfile | null, batch = 0): Promise<Song[]> {
   const date = todayKey()
   const seeds = pickSeeds(profile)
+  const offset = Math.min(Math.max(batch, 0), 4) * 30
   return cached(
-    `daily:${date}:${seeds.join('|')}`,
+    `daily:${date}:${seeds.join('|')}:${batch}`,
     12 * 3600 * 1000,
     async () => {
-      const lists = await Promise.allSettled(seeds.map((seed) => searchWithFallback(seed, 30, 0)))
+      const lists = await Promise.allSettled(seeds.map((seed) => searchWithFallback(seed, 30, offset)))
       let merged = interleave(
         lists.filter((item): item is PromiseFulfilledResult<Song[]> => item.status === 'fulfilled').map((item) => item.value)
       )
@@ -287,29 +281,50 @@ async function buildDaily(profile?: TasteProfile | null): Promise<Song[]> {
         /* optional */
       }
       merged = uniqueSongs(merged).filter((song) => Boolean(song.name))
-      if (!merged.length) merged = await searchWithFallback(pickDefaultSeeds(date)[0], 30, 0)
-      return seededShuffle(merged, date).slice(0, 30)
+      if (!merged.length) merged = await searchWithFallback(pickDefaultSeeds(date)[0], 30, offset)
+      return seededShuffle(merged, `${date}:${batch}`).slice(0, 30)
     },
     { allowStale: true }
   )
 }
 
-export async function getHome(profile?: TasteProfile | null): Promise<HomeData> {
+/** 首页每批展示的卡片数量、候选池大小，以及一共准备几批可轮换的内容 */
+const HOME_BATCH_SIZE = 12
+const HOME_POOL_SIZE = 60
+const HOME_MAX_BATCH = 5
+
+/** 按批次取一段窗口：池子不够长时从头部补，保证每批都能拿满且内容会变 */
+function batchWindow<T>(list: T[], round: number, count: number): T[] {
+  if (!list.length) return []
+  const start = (Math.max(round, 0) * count) % list.length
+  return [...list.slice(start), ...list.slice(0, start)].slice(0, count)
+}
+
+export async function getHome(profile?: TasteProfile | null, batch = 0): Promise<HomeData> {
+  // batch 由首页「换一批」按钮递增：既参与缓存键，也决定从候选池里取哪一段
+  const round = Math.abs(Math.floor(Number(batch) || 0)) % HOME_MAX_BATCH
   const [personalized, hot, charts, newSongs, daily] = await Promise.allSettled([
-    cached('home:personalized', 30 * MINUTE, () => netease.getPersonalizedPlaylists(12), { allowStale: true }),
-    cached('home:hot-playlists', 60 * MINUTE, () => netease.getHotPlaylists(12), { allowStale: true }),
+    cached(`home:personalized:${round}`, 30 * MINUTE, () => netease.getPersonalizedPlaylists(HOME_POOL_SIZE), {
+      allowStale: true
+    }),
+    cached(`home:hot-playlists:${round}`, 60 * MINUTE, () => netease.getHotPlaylists(HOME_POOL_SIZE), {
+      allowStale: true
+    }),
     cached('home:toplist', 60 * MINUTE, () => netease.getToplist(), { allowStale: true }),
-    cached('home:new-songs', 30 * MINUTE, () => netease.getNewSongs(12), { allowStale: true }),
-    buildDaily(profile)
+    cached(`home:new-songs:${round}`, 30 * MINUTE, () => netease.getNewSongs(HOME_POOL_SIZE), { allowStale: true }),
+    buildDaily(profile, round)
   ])
 
-  let playlists = personalized.status === 'fulfilled' && personalized.value.length ? personalized.value : []
-  if (!playlists.length && hot.status === 'fulfilled') playlists = hot.value
+  let playlists =
+    personalized.status === 'fulfilled' && personalized.value.length
+      ? batchWindow(personalized.value, round, HOME_BATCH_SIZE)
+      : []
+  if (!playlists.length && hot.status === 'fulfilled') playlists = batchWindow(hot.value, round, HOME_BATCH_SIZE)
   playlists = playlists.filter((item) => item.cover && item.name)
 
   const dailySongs = daily.status === 'fulfilled' ? daily.value : []
   const chartList = charts.status === 'fulfilled' ? charts.value : []
-  const freshSongs = newSongs.status === 'fulfilled' ? newSongs.value : []
+  const freshSongs = newSongs.status === 'fulfilled' ? batchWindow(newSongs.value, round, HOME_BATCH_SIZE) : []
 
   let hero = playlists[0] || null
   if (!hero && dailySongs.length) {
@@ -507,7 +522,10 @@ async function resolveAcrossSources(song: Song): Promise<ResolvePlayResult> {
   return { candidates: buildNeteaseCandidates(song), available: false }
 }
 
-export async function resolvePlay(song: Song): Promise<ResolvePlayResult> {
+export async function resolvePlay(
+  song: Song,
+  options: { warmCache?: boolean } = {}
+): Promise<ResolvePlayResult> {
   const artistKey = song.artists.map((a) => a.name).join('/')
   const key = `play:${song.id}:${song.name}:${artistKey}`
   // 旧版本可能把 30 秒试听片段缓存到了备用镜像地址下，这类曲目不能直接吃缓存
@@ -535,7 +553,8 @@ export async function resolvePlay(song: Song): Promise<ResolvePlayResult> {
   const result = await cached(key, 8 * MINUTE, () => resolveAcrossSources(song), { allowStale: false })
 
   // 播放的同时把音频落到本地磁盘，下次切到这首直接读文件（试听片段不缓存）
-  if (result.available && result.candidates.length && !result.trial) {
+  // 预取下一首只解析地址，不预热缓存，避免和正在播放的音频抢带宽
+  if (options.warmCache !== false && result.available && result.candidates.length && !result.trial) {
     warmAudioCache(result.candidates[0].url)
   }
   return result
@@ -543,6 +562,22 @@ export async function resolvePlay(song: Song): Promise<ResolvePlayResult> {
 
 const sourceStatusCache = new Map<string, { exp: number; list: SourceStatus[] }>()
 const SOURCE_STATUS_TTL = 30 * 1000
+/** 面板结果缓存上限：过期条目优先清理，仍超限时淘汰最早写入的 */
+const SOURCE_STATUS_CACHE_MAX = 100
+
+function rememberSourceStatus(key: string, list: SourceStatus[]): void {
+  const now = Date.now()
+  for (const [itemKey, item] of sourceStatusCache) {
+    if (item.exp <= now) sourceStatusCache.delete(itemKey)
+  }
+  if (sourceStatusCache.has(key)) sourceStatusCache.delete(key)
+  sourceStatusCache.set(key, { exp: now + SOURCE_STATUS_TTL, list })
+  while (sourceStatusCache.size > SOURCE_STATUS_CACHE_MAX) {
+    const oldest = sourceStatusCache.keys().next().value
+    if (oldest === undefined) break
+    sourceStatusCache.delete(oldest)
+  }
+}
 
 /** 「多源资源」面板：返回本次歌曲各音源的探测状态，30 秒内复用上一次结果 */
 export async function checkSources(song: Song, force = false): Promise<SourceStatus[]> {
@@ -554,13 +589,13 @@ export async function checkSources(song: Song, force = false): Promise<SourceSta
   if (!force) {
     const recent = getRecentSourceStatuses(song.id)
     if (recent.length >= 5) {
-      sourceStatusCache.set(key, { exp: Date.now() + SOURCE_STATUS_TTL, list: recent })
+      rememberSourceStatus(key, recent)
       return recent
     }
   }
 
   const list = await checkAllSources(song)
-  sourceStatusCache.set(key, { exp: Date.now() + SOURCE_STATUS_TTL, list })
+  rememberSourceStatus(key, list)
   return list
 }
 
@@ -654,7 +689,7 @@ export async function getPlaylistPage(id: string): Promise<PlaylistDetail | null
 }
 
 export async function getRadio(profile: TasteProfile | null | undefined): Promise<RecommendResult> {
-  const page = (hashString(`${Date.now()}`) % 5) + 1
+  const page = (fnvHash(`${Date.now()}`) % 5) + 1
   const first = await getRecommend(profile, page, 20)
   if (first.songs.length >= 8) {
     return { ...first, reason: '私人电台 · 越听越懂你' }
@@ -668,6 +703,6 @@ export async function getRadio(profile: TasteProfile | null | undefined): Promis
   }
 }
 
-export async function getDaily(profile?: TasteProfile | null): Promise<Song[]> {
-  return buildDaily(profile)
+export async function getDaily(profile?: TasteProfile | null, batch = 0): Promise<Song[]> {
+  return buildDaily(profile, batch)
 }

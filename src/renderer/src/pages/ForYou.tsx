@@ -1,5 +1,5 @@
 import { Play, RefreshCw, Sparkles } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { EmptyState, PageLoading, SectionHead } from '../components/Cards'
 import { SongGrid } from '../components/SongTable'
 import { playSongs } from '../player'
@@ -12,19 +12,23 @@ export default function ForYouPage() {
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // 连点「换一批」时只认最后一次请求，旧响应直接丢弃
+  const requestId = useRef(0)
 
   const load = async (targetPage: number): Promise<void> => {
+    const id = ++requestId.current
     setLoading(true)
     setError('')
     try {
       const profile = buildTasteProfile(useAppStore.getState())
       const data = await window.bdMusic.getRecommend(profile, targetPage)
+      if (id !== requestId.current) return
       setResult(data)
       setPage(targetPage)
     } catch {
-      setError('推荐加载失败，请检查网络后重试')
+      if (id === requestId.current) setError('推荐加载失败，请检查网络后重试')
     } finally {
-      setLoading(false)
+      if (id === requestId.current) setLoading(false)
     }
   }
 

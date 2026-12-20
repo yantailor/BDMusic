@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { FeedbackConfigInfo, FeedbackResult } from '../main/feedback'
 import type {
   AlbumPageData,
   ArtistPageData,
@@ -21,7 +22,8 @@ import type {
 
 const api = {
   platform: process.platform,
-  getHome: (profile: TasteProfile | null): Promise<HomeData> => ipcRenderer.invoke('music:home', profile),
+  getHome: (profile: TasteProfile | null, batch?: number): Promise<HomeData> =>
+    ipcRenderer.invoke('music:home', profile, batch ?? 0),
   search: (keyword: string): Promise<SearchResult> => ipcRenderer.invoke('music:search', keyword),
   searchSongs: (keyword: string, offset: number, limit: number): Promise<SearchSongsPage> =>
     ipcRenderer.invoke('music:search-songs', keyword, offset, limit),
@@ -34,8 +36,10 @@ const api = {
   getRecommend: (profile: TasteProfile | null, page: number): Promise<RecommendResult> =>
     ipcRenderer.invoke('music:recommend', profile, page),
   getRadio: (profile: TasteProfile | null): Promise<RecommendResult> => ipcRenderer.invoke('music:radio', profile),
-  getDaily: (profile: TasteProfile | null): Promise<Song[]> => ipcRenderer.invoke('music:daily', profile),
-  resolvePlay: (song: Song): Promise<ResolvePlayResult> => ipcRenderer.invoke('music:resolve', song),
+  getDaily: (profile: TasteProfile | null, batch?: number): Promise<Song[]> =>
+    ipcRenderer.invoke('music:daily', profile, batch ?? 0),
+  resolvePlay: (song: Song, options?: { warmCache?: boolean }): Promise<ResolvePlayResult> =>
+    ipcRenderer.invoke('music:resolve', song, options),
   checkSources: (song: Song, force?: boolean): Promise<SourceStatus[]> =>
     ipcRenderer.invoke('music:sources', song, Boolean(force)),
   getLyric: (song: Song): Promise<LyricPayload> => ipcRenderer.invoke('music:lyric', song),
@@ -46,6 +50,9 @@ const api = {
   getPlaylist: (id: string): Promise<PlaylistDetail | null> => ipcRenderer.invoke('music:playlist', id),
   getLibrary: (): Promise<unknown> => ipcRenderer.invoke('library:get'),
   saveLibrary: (data: unknown): Promise<void> => ipcRenderer.invoke('library:save', data),
+  getCustomBackground: (): Promise<string> => ipcRenderer.invoke('background:get'),
+  chooseCustomBackground: (): Promise<string> => ipcRenderer.invoke('background:choose'),
+  clearCustomBackground: (): Promise<void> => ipcRenderer.invoke('background:clear'),
   getCacheInfo: (): Promise<CacheInfo> => ipcRenderer.invoke('cache:info'),
   chooseCacheDir: (): Promise<CacheInfo | null> => ipcRenderer.invoke('cache:choose-dir'),
   setCacheLimit: (bytes: number): Promise<CacheInfo> => ipcRenderer.invoke('cache:set-limit', bytes),
@@ -57,6 +64,9 @@ const api = {
   isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  sendFeedback: (content: string): Promise<FeedbackResult> => ipcRenderer.invoke('feedback:send', content),
+  getFeedbackConfigPath: (): Promise<string> => ipcRenderer.invoke('feedback:config-path'),
+  openFeedbackConfig: (): Promise<FeedbackConfigInfo> => ipcRenderer.invoke('feedback:open-config'),
   onMaximized: (callback: (value: boolean) => void): (() => void) => {
     const listener = (_event: unknown, value: boolean): void => callback(value)
     ipcRenderer.on('window:maximized', listener)

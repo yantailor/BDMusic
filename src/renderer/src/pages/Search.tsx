@@ -1,8 +1,8 @@
 import { Clock3, Play, Search, Sparkles, TrendingUp } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { playAllWithQueueFill } from '../actions'
 import { AlbumCard, ArtistCard, EmptyState, PageLoading, PlaylistCard } from '../components/Cards'
-import SongTable, { LoadMoreBar } from '../components/SongTable'
-import { playSongs } from '../player'
+import SongTable, { LoadMoreBar, useProgressiveList } from '../components/SongTable'
 import { useAppStore } from '../store'
 import type { SearchResult } from '../types'
 import { cn, formatCount } from '../utils'
@@ -55,6 +55,8 @@ export default function SearchPage() {
   const [result, setResult] = useState<SearchResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  // 失败重试：参数不变时 navigate 会直接 return，这里用自增 key 触发真正的重新请求
+  const [reloadKey, setReloadKey] = useState(0)
   const [recent, setRecent] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('bd-search-history')
@@ -109,7 +111,7 @@ export default function SearchPage() {
       .finally(() => {
         if (id === requestId.current) setLoading(false)
       })
-  }, [keyword])
+  }, [keyword, reloadKey])
 
   /** 各分类的真实总数：来自接口，未加载完也可以继续翻页 */
   const totals = useMemo<Record<SearchTab, number>>(
@@ -122,6 +124,14 @@ export default function SearchPage() {
     }),
     [result]
   )
+
+  // 单曲结果会随翻页不断累计：先挂载前 80 行，切回本 Tab 时同样从头分批
+  const {
+    visible: visibleSongs,
+    loaded: loadedSongs,
+    hasMore: songsLocalMore,
+    loadMore: revealMoreSongs
+  } = useProgressiveList(result?.songs || [], 80, `${keyword}:${tab}`)
 
   /** 加载某一 Tab 的下一页 */
   const loadMore = async (target: SearchTab): Promise<void> => {
@@ -183,48 +193,33 @@ export default function SearchPage() {
     }
   }
 
+  /** 单曲 Tab 的底部加载：先放出已累计的行，全部露出后再拉下一页 */
+  const loadMoreSongs = async (): Promise<void> => {
+    if (songsLocalMore) {
+      revealMoreSongs()
+      return
+    }
+    await loadMore('songs')
+    revealMoreSongs()
+  }
+
   /**
    * 播放全部：先用当前已加载的歌曲开播，再在后台逐页补齐队列，
    * 保证「播放全部」覆盖接口返回的全部歌曲，而不只是当前这一页。
    */
   const playAll = async (): Promise<void> => {
     if (!result || !result.songs.length) return
-    const store = useAppStore.getState()
     const token = ++playAllToken.current
     const seq = requestId.current
-    const first = result.songs
-    playSongs(first, 0)
-    const total = Math.max(totals.songs, first.length)
-    if (first.length >= total) {
-      store.showToast(`开始播放「${keyword}」的 ${first.length} 首歌曲`)
-      return
-    }
-    store.showToast(`开始播放，正在后台载入全部 ${total} 首…`)
-    const anchor = first[0].id
-    const added = new Set(first.map((song) => song.id))
-    let offset = first.length
-    while (offset < total) {
-      const page = await window.bdMusic
-        .searchSongs(keyword, offset, PAGE_SIZE.songs)
-        .catch(() => null)
-      if (token !== playAllToken.current || seq !== requestId.current) return
-      if (!page) {
-        store.showToast(`已载入 ${added.size} 首，剩余歌曲载入失败`)
-        return
-      }
-      const latest = useAppStore.getState()
-      // 队列已被用户换成别的歌单时停止补全，避免污染当前播放
-      if (latest.queue[0]?.id !== anchor) return
-      const fresh = page.songs.filter((song) => !added.has(song.id))
-      for (const song of fresh) added.add(song.id)
-      if (fresh.length) latest.appendQueue(fresh)
-      if (!page.songs.length || !page.hasMore) break
-      offset += page.songs.length
-    }
-    if (token === playAllToken.current) {
-      const latest = useAppStore.getState()
-      if (latest.queue[0]?.id === anchor) latest.showToast(`已将全部 ${added.size} 首加入播放队列`)
-    }
+    await playAllWithQueueFill({
+      firstPage: result.songs,
+      total: totals.songs,
+      fetchPage: (offset, limit) => window.bdMusic.searchSongs(keyword, offset, limit),
+      pageSize: PAGE_SIZE.songs,
+      isStale: () => token !== playAllToken.current || seq !== requestId.current,
+      isLatest: () => token === playAllToken.current,
+      allLoadedText: `开始播放「${keyword}」的 ${result.songs.length} 首歌曲`
+    })
   }
 
   if (!keyword) {
@@ -370,7 +365,7 @@ export default function SearchPage() {
           title="搜索失败"
           description={error}
           action={
-            <button className="primary-btn" onClick={() => navigate({ page: 'search', keyword })}>
+            <button className="primary-btn" onClick={() => setReloadKey((value) => value + 1)}>
               重试
             </button>
           }
@@ -389,13 +384,13 @@ export default function SearchPage() {
         <section className="section search-results">
           {tab === 'songs' && (
             <>
-              <SongTable songs={result.songs} showAlbum emptyText="没有找到歌曲，换个关键词试试" />
+              <SongTable songs={visibleSongs} context={result.songs} showAlbum emptyText="没有找到歌曲，换个关键词试试" />
               <LoadMoreBar
-                loaded={result.songs.length}
+                loaded={loadedSongs}
                 total={totals.songs}
-                hasMore={result.songs.length < totals.songs}
+                hasMore={songsLocalMore || result.songs.length < totals.songs}
                 loading={loadingTabs.includes('songs')}
-                onLoadMore={() => void loadMore('songs')}
+                onLoadMore={() => void loadMoreSongs()}
                 unit="首"
               />
             </>
