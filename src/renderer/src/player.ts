@@ -322,26 +322,51 @@ async function handleStreamError(): Promise<void> {
   }
 }
 
-function updateMediaSession(song: Song): void {
+/**
+ * 系统媒体浮窗（Windows SMTC / macOS Now Playing）由系统自己去下载封面，
+ * 只认绝对 https 地址：bdmusic:// 与本地路径一律丢弃，http 统一升级成 https。
+ */
+function mediaArtworkUrl(src?: string): string | undefined {
+  if (!src) return undefined
   try {
-    if (!('mediaSession' in navigator)) return
-    const cover = song.picUrl || song.album?.picUrl
+    const url = new URL(src.replace(/^http:\/\//i, 'https://'))
+    if (url.protocol !== 'https:') return undefined
+    // 网易云图床支持 param 参数按需取图，浮窗缩略图取 512 足够清晰
+    if (/(^|\.)music\.126\.net$/i.test(url.hostname)) url.searchParams.set('param', '512y512')
+    return url.toString()
+  } catch {
+    return undefined
+  }
+}
+
+/** 把当前歌曲的标题 / 歌手 / 专辑 / 封面推给系统媒体浮窗 */
+function updateMediaSession(song: Song): void {
+  if (!('mediaSession' in navigator)) return
+  const cover = mediaArtworkUrl(song.picUrl || song.album?.picUrl)
+  try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: song.name,
-      artist: song.artists.map((a) => a.name).join(' / '),
+      artist: song.artists.map((artist) => artist.name).filter(Boolean).join(' / ') || '未知歌手',
       album: song.album?.name || '',
-      artwork: cover ? [{ src: cover, sizes: '300x300', type: 'image/jpeg' }] : []
+      artwork: cover ? [{ src: cover, sizes: '512x512' }] : []
     })
+  } catch {
+    /* media session is optional */
+  }
+}
+
+/** 浮窗上的按钮统一走 runMediaCommand，与窗口快捷键、托盘菜单保持同一套行为 */
+function initMediaSession(): void {
+  if (!('mediaSession' in navigator)) return
+  try {
     navigator.mediaSession.setActionHandler('play', () => {
-      desiredPlaying = true
-      store().setPlaying(true)
+      if (!store().isPlaying) runMediaCommand('playPause')
     })
     navigator.mediaSession.setActionHandler('pause', () => {
-      desiredPlaying = false
-      store().setPlaying(false)
+      if (store().isPlaying) runMediaCommand('playPause')
     })
-    navigator.mediaSession.setActionHandler('nexttrack', () => advance(true))
-    navigator.mediaSession.setActionHandler('previoustrack', () => previous())
+    navigator.mediaSession.setActionHandler('previoustrack', () => runMediaCommand('previous'))
+    navigator.mediaSession.setActionHandler('nexttrack', () => runMediaCommand('next'))
   } catch {
     /* media session is optional */
   }

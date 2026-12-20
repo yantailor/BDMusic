@@ -172,40 +172,6 @@ export default function PlayerBar() {
 
       <div className="player-center">
         <div className="player-controls">
-          <div className="mode-select" ref={modeRef}>
-            <button
-              className={cn('icon-btn mode-btn', mode !== 'order' && 'is-on')}
-              onClick={() => setModeOpen((open) => !open)}
-              aria-haspopup="menu"
-              aria-expanded={modeOpen}
-              aria-label={`播放模式：${currentMode.label}`}
-              title={`播放模式：${currentMode.label}`}
-            >
-              <currentMode.icon size={16} />
-              <ChevronDown size={11} className="mode-caret" />
-            </button>
-            {modeOpen && (
-              <div className="mode-menu" role="menu">
-                {MODE_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={mode === option.value}
-                    className={cn('mode-menu-item', mode === option.value && 'is-active')}
-                    onClick={() => {
-                      setMode(option.value)
-                      setModeOpen(false)
-                    }}
-                  >
-                    <option.icon size={15} />
-                    <span>{option.label}</span>
-                    {mode === option.value && <Check size={14} className="mode-menu-check" />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
           <button className="icon-btn" onClick={previous} aria-label="上一首">
             <SkipBack size={19} fill="currentColor" />
           </button>
@@ -256,6 +222,40 @@ export default function PlayerBar() {
           className="volume-slider"
           ariaLabel="音量"
         />
+        <div className="mode-select" ref={modeRef}>
+          <button
+            className={cn('icon-btn mode-btn', mode !== 'order' && 'is-on')}
+            onClick={() => setModeOpen((open) => !open)}
+            aria-haspopup="menu"
+            aria-expanded={modeOpen}
+            aria-label={`播放模式：${currentMode.label}`}
+            title={`播放模式：${currentMode.label}`}
+          >
+            <currentMode.icon size={16} />
+            <ChevronDown size={11} className="mode-caret" />
+          </button>
+          {modeOpen && (
+            <div className="mode-menu" role="menu">
+              {MODE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={mode === option.value}
+                  className={cn('mode-menu-item', mode === option.value && 'is-active')}
+                  onClick={() => {
+                    setMode(option.value)
+                    setModeOpen(false)
+                  }}
+                >
+                  <option.icon size={15} />
+                  <span>{option.label}</span>
+                  {mode === option.value && <Check size={14} className="mode-menu-check" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <button className="icon-btn queue-btn" onClick={() => setShowQueue(true)} aria-label="播放队列">
           <ListMusic size={19} />
           {queueLength > 0 && <span className="queue-count">{queueLength > 99 ? '99+' : queueLength}</span>}
