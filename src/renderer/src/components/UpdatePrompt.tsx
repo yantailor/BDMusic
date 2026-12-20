@@ -30,7 +30,16 @@ function writeSkippedVersion(version: string): void {
   }
 }
 
-function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () => void }) {
+export function UpdateDialog({
+  info,
+  onClose,
+  allowSkip = true
+}: {
+  info: UpdateInfo
+  onClose: () => void
+  /** 手动检查时不显示「不再提醒」：那条记录只服务于自动检查 */
+  allowSkip?: boolean
+}) {
   return (
     <Modal title={`发现新版本 v${info.version}`} onClose={onClose} width={520}>
       <div className="update-dialog">
@@ -40,15 +49,17 @@ function UpdateDialog({ info, onClose }: { info: UpdateInfo; onClose: () => void
         <pre className="update-notes">{info.notes.trim() || '该版本没有附带更新说明。'}</pre>
         {info.portable && <p className="update-tip">绿色版：下载后替换当前的 exe 即可，收藏与缓存目录会跟随新文件继续使用。</p>}
         <div className="update-actions">
-          <button
-            className="ghost-btn"
-            onClick={() => {
-              writeSkippedVersion(info.version)
-              onClose()
-            }}
-          >
-            不再提醒
-          </button>
+          {allowSkip && (
+            <button
+              className="ghost-btn"
+              onClick={() => {
+                writeSkippedVersion(info.version)
+                onClose()
+              }}
+            >
+              不再提醒
+            </button>
+          )}
           <button
             className="primary-btn"
             onClick={() => {
@@ -77,9 +88,9 @@ export default function UpdatePrompt() {
       void window.bdMusic
         .checkUpdate()
         .then((result) => {
-          if (cancelled || !result) return
-          if (readSkippedVersion() === result.version) return
-          setInfo(result)
+          if (cancelled || result.status !== 'update') return
+          if (readSkippedVersion() === result.info.version) return
+          setInfo(result.info)
         })
         .catch(() => undefined)
     }, CHECK_DELAY)

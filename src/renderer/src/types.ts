@@ -27,7 +27,7 @@ export type { FeedbackResult } from '../../main/feedback'
 
 export type { MediaCommand, ShortcutStatus } from '../../main/shortcuts'
 
-export type { UpdateInfo } from '../../main/update'
+export type { UpdateCheckResult, UpdateInfo } from '../../main/update'
 
 export interface LyricLine {
   time: number

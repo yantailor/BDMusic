@@ -24,12 +24,21 @@ export interface UpdateInfo {
   portable: boolean
 }
 
+/** 显式区分「有更新 / 已是最新 / 检查失败」，手动检查时失败不能被当成最新版 */
+export type UpdateCheckResult =
+  | { status: 'update'; info: UpdateInfo }
+  | { status: 'latest'; currentVersion: string }
+  | { status: 'error' }
+
 interface LatestRelease {
   tag: string
   body: string
   htmlUrl: string
   assets: { name: string; url: string }[]
 }
+
+/** 404 表示仓库还没发过 Release，其余失败都按检查失败上报 */
+type FetchOutcome = { state: 'ok'; release: LatestRelease } | { state: 'none' } | { state: 'error' }
 
 interface ParsedVersion {
   numbers: number[]
@@ -101,7 +110,7 @@ function pickDownloadUrl(release: LatestRelease): string {
   return exeAssets[0]?.url || release.htmlUrl || RELEASE_PAGE
 }
 
-async function fetchLatestRelease(): Promise<LatestRelease | null> {
+async function fetchLatestRelease(): Promise<FetchOutcome> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
   try {
@@ -114,11 +123,13 @@ async function fetchLatestRelease(): Promise<LatestRelease | null> {
         'X-GitHub-Api-Version': '2022-11-28'
       }
     })
-    // 404（仓库还没发过 Release）、限流、服务异常一律当作“没有更新”
-    if (!response.ok) return null
+    // 仓库还没发过 Release：当作没有更新
+    if (response.status === 404) return { state: 'none' }
+    // 限流、服务异常一律按检查失败上报，避免被误判成“已是最新”
+    if (!response.ok) return { state: 'error' }
     const raw = (await response.json()) as Record<string, unknown>
     const tag = typeof raw.tag_name === 'string' ? raw.tag_name : ''
-    if (!tag) return null
+    if (!tag) return { state: 'error' }
     const assets = Array.isArray(raw.assets)
       ? raw.assets
           .map((item) => item as { name?: unknown; browser_download_url?: unknown })
@@ -134,31 +145,39 @@ async function fetchLatestRelease(): Promise<LatestRelease | null> {
           }))
       : []
     return {
-      tag,
-      body: typeof raw.body === 'string' ? raw.body : '',
-      htmlUrl: typeof raw.html_url === 'string' ? raw.html_url : '',
-      assets
+      state: 'ok',
+      release: {
+        tag,
+        body: typeof raw.body === 'string' ? raw.body : '',
+        htmlUrl: typeof raw.html_url === 'string' ? raw.html_url : '',
+        assets
+      }
     }
   } catch {
-    // 超时、断网、返回内容不是 JSON：静默放弃，不写日志也不提示
-    return null
+    // 超时、断网、返回内容不是 JSON：都算检查失败
+    return { state: 'error' }
   } finally {
     clearTimeout(timer)
   }
 }
 
-/** 返回 null 表示没有更新或检查失败，调用方无需区分 */
-export async function checkUpdate(): Promise<UpdateInfo | null> {
-  const release = await fetchLatestRelease()
-  if (!release) return null
+/** 检查更新：调用方按 status 区分有更新、已是最新与检查失败 */
+export async function checkUpdate(): Promise<UpdateCheckResult> {
+  const outcome = await fetchLatestRelease()
+  if (outcome.state === 'error') return { status: 'error' }
   const currentVersion = app.getVersion()
-  if (!isNewerVersion(release.tag, currentVersion)) return null
+  if (outcome.state === 'none') return { status: 'latest', currentVersion }
+  const release = outcome.release
+  if (!isNewerVersion(release.tag, currentVersion)) return { status: 'latest', currentVersion }
   return {
-    // 展示与「不再提醒」都用去掉 v 前缀的版本号
-    version: release.tag.trim().replace(/^v/i, ''),
-    currentVersion,
-    notes: release.body,
-    downloadUrl: pickDownloadUrl(release),
-    portable: isPortableRun()
+    status: 'update',
+    info: {
+      // 展示与「不再提醒」都用去掉 v 前缀的版本号
+      version: release.tag.trim().replace(/^v/i, ''),
+      currentVersion,
+      notes: release.body,
+      downloadUrl: pickDownloadUrl(release),
+      portable: isPortableRun()
+    }
   }
 }
