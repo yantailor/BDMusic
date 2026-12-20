@@ -47,11 +47,17 @@ export async function request<T = any>(url: string, options: RequestOptions = {}
       if (responseType === 'text') return text as T
       const trimmed = text.trim()
       if (!trimmed) throw new HttpError('空响应')
+      let parsed: unknown
       try {
-        return JSON.parse(trimmed) as T
+        parsed = JSON.parse(trimmed)
       } catch {
         throw new HttpError('响应不是有效的 JSON')
       }
+      // 第三方接口偶尔 200 + 纯文本/数字：直接判为异常，避免上层静默拿到空列表
+      if (typeof parsed !== 'object' || parsed === null) {
+        throw new HttpError('响应结构不是对象')
+      }
+      return parsed as T
     } catch (err) {
       lastError = err
       if (attempt < retries) await sleep(220 * (attempt + 1))

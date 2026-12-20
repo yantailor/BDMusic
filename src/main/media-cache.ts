@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, protocol } from 'electron'
 import { createHash } from 'crypto'
-import { createReadStream, promises as fs } from 'fs'
+import { createReadStream, createWriteStream, promises as fs } from 'fs'
 import { join, resolve, sep } from 'path'
-import { Readable } from 'stream'
+import { Readable, Transform } from 'stream'
+import { pipeline } from 'stream/promises'
 import type { CacheInfo, CacheKind, CacheKindStat } from './music/types'
 
 /**
@@ -293,6 +294,77 @@ async function fetchBinary(
   }
 }
 
+/**
+ * 音频流式写盘：边下边写临时文件，峰值内存只有一个数据块（约 64KB），
+ * 下载完成后原子重命名进缓存目录。超过上限立即中止，不会先把整首读进内存。
+ */
+async function cacheStreamToDisk(
+  kind: CacheKind,
+  key: string,
+  url: string,
+  options: { timeout: number; minBytes: number; maxBytes: number }
+): Promise<CacheEntry | null> {
+  await ensureCacheReady()
+  await fs.mkdir(kindDir(kind), { recursive: true })
+  const hash = hashKey(key)
+  const tempPath = join(kindDir(kind), `${hash}.${process.pid}-${Date.now()}.tmp`)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), options.timeout)
+  let written = 0
+  try {
+    const res = await fetch(url, {
+      headers: requestHeaders(url),
+      redirect: 'follow',
+      signal: controller.signal
+    })
+    if (!res.ok || !res.body) return null
+    const type = (res.headers.get('content-type') || '').toLowerCase()
+    if (type.includes('text/html') || type.includes('application/json')) {
+      await res.body.cancel().catch(() => undefined)
+      return null
+    }
+    const declared = Number(res.headers.get('content-length') || 0)
+    if (declared > options.maxBytes) {
+      await res.body.cancel().catch(() => undefined)
+      return null
+    }
+
+    const counter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        written += chunk.length
+        if (written > options.maxBytes) {
+          callback(new Error('缓存文件超过大小上限'))
+          return
+        }
+        callback(null, chunk)
+      }
+    })
+    await pipeline(
+      Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]),
+      counter,
+      createWriteStream(tempPath)
+    )
+    if (written < options.minBytes) {
+      void fs.unlink(tempPath).catch(() => undefined)
+      return null
+    }
+
+    const ext = extensionFor(kind, type, url)
+    const finalPath = join(kindDir(kind), `${hash}.${ext}`)
+    await fs.rename(tempPath, finalPath)
+    const id = `${kind}:${hash}`
+    const entry: CacheEntry = { id, kind, path: finalPath, size: written, usedAt: Date.now() }
+    entries.set(id, entry)
+    scheduleEnforce(id)
+    return entry
+  } catch {
+    void fs.unlink(tempPath).catch(() => undefined)
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 async function withDownloadSlot<T>(lane: DownloadLane, task: () => Promise<T>): Promise<T> {
   if (lane.active >= lane.limit) {
     await new Promise<void>((resolveSlot) => lane.waiting.push(resolveSlot))
@@ -352,18 +424,20 @@ export async function getCachedAudioUrl(remoteUrl: string): Promise<string | nul
   return entry ? mediaUrl(entry) : null
 }
 
-/** 后台把音频下载到本地，供下次播放直接命中缓存 */
+/** 后台把音频流式下载到本地，供下次播放直接命中缓存 */
 export function warmAudioCache(remoteUrl: string): void {
   if (!/^https?:\/\//i.test(remoteUrl)) return
   if (audioWarming.has(remoteUrl)) return
   const task = (async () => {
     const cached = await cacheGet('audio', remoteUrl)
     if (cached) return
-    const bin = await withDownloadSlot(audioLane, () =>
-      fetchBinary(remoteUrl, { timeout: 45000, minBytes: 24000, maxBytes: MAX_AUDIO_BYTES })
+    await withDownloadSlot(audioLane, () =>
+      cacheStreamToDisk('audio', remoteUrl, remoteUrl, {
+        timeout: 45000,
+        minBytes: 24000,
+        maxBytes: MAX_AUDIO_BYTES
+      })
     )
-    if (!bin) return
-    await cachePut('audio', remoteUrl, bin.data, extensionFor('audio', bin.type, remoteUrl))
   })()
     .catch(() => undefined)
     .finally(() => audioWarming.delete(remoteUrl))

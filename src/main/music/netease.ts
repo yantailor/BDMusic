@@ -23,62 +23,82 @@ const toHttps = (url?: string | null): string | undefined => {
   return url.replace(/^http:\/\//, 'https://')
 }
 
-function artistRefs(raw: any): ArtistRef[] {
-  const list = raw?.ar || raw?.artists || raw?.artist || []
-  const arr = Array.isArray(list) ? list : [list]
-  return arr
-    .filter((a) => a && a.name)
-    .map((a) => ({ id: a.id ? String(a.id) : undefined, name: String(a.name) }))
+/** 第三方字段随时可能漂移：统一用 unknown 收口，逐层做类型校验，避免静默产出空列表 */
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
 }
 
-export function mapSong(raw: any): Song | null {
-  if (!raw) return null
-  const id = raw.id ?? raw.songId
+function asText(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined
+}
+
+function artistRefs(raw: unknown): ArtistRef[] {
+  const record = asRecord(raw)
+  const list = record.ar || record.artists || record.artist || []
+  const arr = Array.isArray(list) ? list : [list]
+  return arr
+    .filter((item) => Boolean(asText(asRecord(item).name)))
+    .map((item) => {
+      const artist = asRecord(item)
+      return { id: artist.id ? String(artist.id) : undefined, name: String(artist.name) }
+    })
+}
+
+export function mapSong(raw: unknown): Song | null {
+  const record = asRecord(raw)
+  const id = record.id ?? record.songId
   if (!id) return null
-  const albumRaw = raw.al || raw.album || {}
-  const picUrl = toHttps(albumRaw.picUrl || albumRaw.blurPicUrl || raw.picUrl)
+  const albumRaw = asRecord(record.al || record.album)
+  const picUrl = toHttps(asText(albumRaw.picUrl) || asText(albumRaw.blurPicUrl) || asText(record.picUrl))
   return {
     id: String(id),
-    name: raw.name || raw.songname || '未知歌曲',
-    artists: artistRefs(raw),
+    name: asText(record.name) || asText(record.songname) || '未知歌曲',
+    artists: artistRefs(record),
     album: {
       id: albumRaw.id ? String(albumRaw.id) : undefined,
-      name: albumRaw.name || '未知专辑',
+      name: asText(albumRaw.name) || '未知专辑',
       picUrl
     },
-    duration: Number(raw.dt || raw.duration || 0),
+    duration: Number(record.dt || record.duration || 0),
     picUrl,
     source: 'netease',
-    fee: typeof raw.fee === 'number' ? raw.fee : undefined
+    fee: typeof record.fee === 'number' ? record.fee : undefined
   }
 }
 
 async function enrichSongCovers(songs: Song[]): Promise<Song[]> {
   const missing = songs.filter((s) => !s.picUrl).map((s) => s.id)
   if (!missing.length) return songs
-  try {
-    const ids = encodeURIComponent(JSON.stringify(missing.slice(0, 120)))
-    const data = await request<any>(`${BASE}/api/song/detail?ids=${ids}`, {
-      headers: NET_EASE_HEADERS,
-      retries: 1,
-      timeout: 10000
-    })
-    const map = new Map<string, any>((data?.songs || []).map((s: any) => [String(s.id), s]))
-    return songs.map((song) => {
-      const detail = map.get(song.id)
-      if (!detail) return song
-      const mapped = mapSong(detail)
-      if (!mapped) return song
-      return {
-        ...song,
-        picUrl: mapped.picUrl || song.picUrl,
-        duration: song.duration || mapped.duration,
-        album: { ...song.album, picUrl: mapped.picUrl || song.album.picUrl }
-      }
-    })
-  } catch {
-    return songs
-  }
+  const chunks: string[][] = []
+  for (let index = 0; index < missing.length; index += 120) chunks.push(missing.slice(index, index + 120))
+  // 分批并发补齐封面，避免串行等待；单批失败不影响其余曲目
+  const maps = await mapLimit(chunks, 3, async (chunk) => {
+    try {
+      const ids = encodeURIComponent(JSON.stringify(chunk))
+      const data = await request<any>(`${BASE}/api/song/detail?ids=${ids}`, {
+        headers: NET_EASE_HEADERS,
+        retries: 1,
+        timeout: 10000
+      })
+      return new Map<string, any>((data?.songs || []).map((s: any) => [String(s.id), s]))
+    } catch {
+      return new Map<string, any>()
+    }
+  })
+  const map = new Map<string, any>()
+  for (const part of maps) for (const [id, raw] of part) map.set(id, raw)
+  return songs.map((song) => {
+    const detail = map.get(song.id)
+    if (!detail) return song
+    const mapped = mapSong(detail)
+    if (!mapped) return song
+    return {
+      ...song,
+      picUrl: mapped.picUrl || song.picUrl,
+      duration: song.duration || mapped.duration,
+      album: { ...song.album, picUrl: mapped.picUrl || song.album.picUrl }
+    }
+  })
 }
 
 /** 搜索接口：type=1 单曲 / 100 歌手 / 10 专辑 / 1000 歌单 */
@@ -102,6 +122,25 @@ function clampLimit(limit: number, fallback: number): number {
 
 function clampOffset(offset: number): number {
   return Math.max(0, Math.floor(offset) || 0)
+}
+
+/** 限并发的批量映射：保持结果顺序，避免一次性打满网络 */
+async function mapLimit<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let cursor = 0
+  const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor
+      cursor += 1
+      results[index] = await worker(items[index], index)
+    }
+  })
+  await Promise.all(runners)
+  return results
 }
 
 export async function searchSongsPage(keyword: string, offset = 0, limit = 50): Promise<SearchSongsPage> {
@@ -218,11 +257,25 @@ export async function getArtistAlbums(
   artistId?: string,
   maxPages = 6
 ): Promise<AlbumSummary[]> {
+  const fetchPage = async (page: number): Promise<any> => {
+    const url = `${BASE}/api/search/get/web?s=${encodeURIComponent(artistName)}&type=10&limit=50&offset=${page * 50}`
+    return request<any>(url, { headers: NET_EASE_HEADERS, timeout: 12000 }).catch(() => null)
+  }
+
+  // 第一页先拿：整页没有歌手命中时直接结束，不必再请求后续页
+  const pageData: any[] = [await fetchPage(0)]
+  if (pageData[0]?.result?.albums?.length && maxPages > 1) {
+    const rest = await mapLimit(
+      Array.from({ length: maxPages - 1 }, (_, index) => index + 1),
+      3,
+      fetchPage
+    )
+    pageData.push(...rest)
+  }
+
   const seen = new Set<string>()
   const all: AlbumSummary[] = []
-  for (let page = 0; page < maxPages; page++) {
-    const url = `${BASE}/api/search/get/web?s=${encodeURIComponent(artistName)}&type=10&limit=50&offset=${page * 50}`
-    const data = await request<any>(url, { headers: NET_EASE_HEADERS, timeout: 12000 }).catch(() => null)
+  for (const data of pageData) {
     if (!data?.result?.albums?.length) break
     let hitThisPage = false
     for (const raw of data.result.albums as any[]) {
@@ -294,32 +347,41 @@ export async function getArtistPage(id: string): Promise<ArtistPageData> {
     const detail = await getArtistDetail(id)
     artist = detail.artist
     songs = detail.songs
+    const name = artist.name
+
+    // 补歌曲、查粉丝数、拉专辑三者互不依赖，拿到歌手名后一起并发
+    const tasks: Array<Promise<void>> = []
 
     if (songs.length < 10) {
-      try {
-        const more = await getArtistSongs(id)
-        if (more.length) songs = more
-      } catch {
-        /* keep hot songs */
-      }
+      tasks.push(
+        getArtistSongs(id)
+          .then((more) => {
+            if (more.length) songs = more
+          })
+          .catch(() => undefined)
+      )
     }
 
-    const currentArtist = artist
-    if (!currentArtist.fansCount) {
-      try {
-        const found = (await searchArtists(currentArtist.name, 3)).find((a) => a.id === currentArtist.id)
-        if (found?.fansCount) artist.fansCount = found.fansCount
-      } catch {
-        /* optional */
-      }
+    if (!artist.fansCount) {
+      tasks.push(
+        searchArtists(name, 3)
+          .then((list) => {
+            const found = list.find((a) => a.id === artist?.id)
+            if (found?.fansCount && artist) artist.fansCount = found.fansCount
+          })
+          .catch(() => undefined)
+      )
     }
 
-    // 串行：有 artistName 才能拉专辑
-    try {
-      albums = await getArtistAlbums(artist.name, artist.id)
-    } catch {
-      albums = []
-    }
+    tasks.push(
+      getArtistAlbums(name, artist.id)
+        .then((list) => {
+          albums = list
+        })
+        .catch(() => undefined)
+    )
+
+    await Promise.all(tasks)
   } catch {
     artist = null
   }
@@ -368,8 +430,10 @@ export async function getPlaylistDetail(id: string): Promise<{
 
   const trackIds: string[] = (raw.trackIds || []).map((item: any) => String(item.id))
   const missing = trackIds.filter((trackId) => !byId.has(trackId)).slice(0, 600)
-  for (let index = 0; index < missing.length; index += 180) {
-    const chunk = missing.slice(index, index + 180)
+  const chunks: string[][] = []
+  for (let index = 0; index < missing.length; index += 180) chunks.push(missing.slice(index, index + 180))
+  // 分批并发补齐曲目详情（单批失败不影响其余曲目）
+  await mapLimit(chunks, 3, async (chunk) => {
     try {
       const detail = await request<any>(
         `${BASE}/api/song/detail?ids=${encodeURIComponent(JSON.stringify(chunk))}`,
@@ -377,9 +441,9 @@ export async function getPlaylistDetail(id: string): Promise<{
       )
       for (const song of detail?.songs || []) byId.set(String(song.id), song)
     } catch {
-      // 单批失败不影响其余曲目
+      /* 忽略这一批 */
     }
-  }
+  })
 
   const ordered = trackIds.length
     ? trackIds.map((trackId) => byId.get(trackId)).filter(Boolean)
@@ -461,6 +525,19 @@ export interface PlayUrlMeta {
 
 const playUrlMetaCache = new Map<string, { exp: number; meta: PlayUrlMeta }>()
 const PLAY_URL_META_TTL = 10 * 60 * 1000
+/** 播放地址元信息缓存上限：按写入顺序淘汰，避免长时间播放后无限增长 */
+const PLAY_URL_META_MAX = 2000
+
+function prunePlayUrlMetaCache(now: number): void {
+  for (const [id, hit] of playUrlMetaCache) {
+    if (hit.exp <= now) playUrlMetaCache.delete(id)
+  }
+  while (playUrlMetaCache.size > PLAY_URL_META_MAX) {
+    const oldest = playUrlMetaCache.keys().next().value
+    if (oldest === undefined) break
+    playUrlMetaCache.delete(oldest)
+  }
+}
 
 /**
  * 批量查询网易云播放信息，用于判断哪些曲目官方只给试听片段。
@@ -494,6 +571,8 @@ export async function getPlayUrlMetas(ids: string[]): Promise<Map<string, PlayUr
             url: raw?.url ? String(raw.url) : null,
             trialEnd: Number(raw?.freeTrialInfo?.end) || 0
           }
+          // 已存在时先删除再写入，让 Map 的插入顺序充当 LRU 顺序
+          if (playUrlMetaCache.has(id)) playUrlMetaCache.delete(id)
           playUrlMetaCache.set(id, { exp: now + PLAY_URL_META_TTL, meta })
           result.set(id, meta)
         }
@@ -503,5 +582,6 @@ export async function getPlayUrlMetas(ids: string[]): Promise<Map<string, PlayUr
     })
   )
 
+  prunePlayUrlMetaCache(now)
   return result
 }

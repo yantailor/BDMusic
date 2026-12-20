@@ -9,8 +9,25 @@ interface CacheEntry {
 }
 
 const memory = new Map<string, CacheEntry>()
+/** 内存缓存条目上限：过期条目优先清理，仍超限时按写入顺序淘汰最早的 */
+const MEMORY_LIMIT = 200
 let cacheDir = ''
 let cleaned = false
+
+function remember(key: string, entry: CacheEntry): void {
+  if (memory.has(key)) memory.delete(key)
+  memory.set(key, entry)
+  if (memory.size <= MEMORY_LIMIT) return
+  const now = Date.now()
+  for (const [itemKey, item] of memory) {
+    if (item.exp <= now) memory.delete(itemKey)
+  }
+  while (memory.size > MEMORY_LIMIT) {
+    const oldest = memory.keys().next().value
+    if (oldest === undefined) break
+    memory.delete(oldest)
+  }
+}
 
 function getCacheDir(): string {
   if (!cacheDir) {
@@ -67,14 +84,14 @@ export async function cached<T>(
     diskEntry = undefined
   }
   if (diskEntry && diskEntry.exp > now) {
-    memory.set(key, diskEntry)
+    remember(key, diskEntry)
     return diskEntry.val as T
   }
 
   try {
     const value = await loader()
     const entry: CacheEntry = { exp: now + ttlMs, val: value }
-    memory.set(key, entry)
+    remember(key, entry)
     void fs
       .mkdir(getCacheDir(), { recursive: true })
       .then(() => fs.writeFile(fileFor(key), JSON.stringify(entry), 'utf8'))
@@ -88,9 +105,4 @@ export async function cached<T>(
     }
     throw err
   }
-}
-
-export function dropCache(key: string): void {
-  memory.delete(key)
-  void fs.unlink(fileFor(key)).catch(() => undefined)
 }
