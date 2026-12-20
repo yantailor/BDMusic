@@ -13,6 +13,8 @@ description: Run the BD Music release flow, from version bump and tag to local p
 4. **用户说「发版」不等于同意发布到 release 仓库。** 只有看到明确的「发 / 可以发 / 发吧」才算发布授权；在此之前最多做到本地打包那一步，然后停下来复述「已就绪，等你确认发布」。
 5. **禁止 force push**，禁止改写远端历史。
 6. 没有发布凭据时**只告知、不重试**；token 只从本机 `%USERPROFILE%\.bdmusic\release-token`（或环境变量 `BDMUSIC_RELEASE_TOKEN`）读取，一律不进仓库、不进代码、不写进文档、不打印。
+7. **推送失败先按第 4 步排查，别急着让用户登录**。用户主动发来的账号密码一律不接收、不使用——GitHub 已禁用密码推送，且密码进入聊天即算泄露，提示用户立刻改密码。凭据文件也只交给脚本自读，agent 不 materialize 其内容。
+8. **两个仓库的凭据是两套**：推源码用系统凭据（Windows 凭据管理器），传安装包用 `~/.bdmusic` 里的发布 token。不要因为其中一个失败就去改另一个的权限。
 
 「发版」这个词的边界：它允许你开始走准备流程（检查、质量门、改版本、打 tag、本地打包），但升版本号与打 tag 本身仍属于第 1 条要问的三件事，所以在动手前用一句话确认（这两项可以一起确认）；这次确认**不包含**发布 Release 的授权。
 
@@ -128,13 +130,61 @@ git tag v1.2.1
 npm run version:check      # 现在必须三处一致
 ```
 
-推送 `main` 和 tag（脚本会依次试：本地代理 → 直连 → 把 `github.com` 解析到 `20.27.177.113`，并且拒绝 force）：
+推送 `main` 和 tag。**按 4.1 → 4.2 的顺序走，通常一次就能过**；不要一看到 `could not read Password` 就判定「需要用户登录」。
+
+### 4.1 先确定网络怎么走
 
 ```powershell
-node .trae/skills/bdmusic-release/scripts/push-with-fallback.mjs main v1.2.1
+$reg = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+"ProxyEnable=$($reg.ProxyEnable) ProxyServer=$($reg.ProxyServer)"
 ```
 
-想先演练：同一命令加 `--dry-run`；只想看代理端口开没开：加 `--probe-only`（探 7890 / 7897 / 7891 / 10809 / 1080）。
+- `ProxyEnable=1` → 用注册表里的那个地址，**不要猜 7890**。本机是 `127.0.0.1:7877`。
+- `ProxyEnable=0` → 先试直连；超时就加 `-c http.curloptResolve=github.com:443:20.27.177.113`。本机 DNS 解析出的 IP 常常连不通，反而固定 IP 能通。
+
+`push-with-fallback.mjs` 只探 7890 / 7897 / 7891 / 10809 / 1080 这五个端口，**探不到 7877**，所以本机直接手写 `git -c http.proxy=...`，不要依赖脚本的自动探测：
+
+```powershell
+node .trae/skills/bdmusic-release/scripts/push-with-fallback.mjs main v1.2.1   # 端口是标准五个时才用
+```
+
+### 4.2 中文用户名的坑（本机必做）
+
+用户名含中文时，`git-credential-manager-core` 算临时目录会把 `徐国yan` 变成乱码路径，表现为：
+
+```
+fatal: 对路径"C:\Users\寰愬浗yan\AppData\Local\Temp\system-commandline-sentinel-files"的访问被拒绝
+fatal: could not read Password for 'https://yantailor@github.com'
+```
+
+凭据其实还在，只是 GCM 起不来。给它一个纯英文 `TEMP` 即可。**只对 git 子进程生效，不要改全局 TEMP**：
+
+```powershell
+New-Item -ItemType Directory -Force "d:\DBMusic\.gcmtmp" | Out-Null
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = (Get-Command git).Source
+$psi.Arguments = '-c http.proxy=http://127.0.0.1:7877 push origin main v1.2.1'
+$psi.WorkingDirectory = 'd:\DBMusic'
+$psi.UseShellExecute = $false
+$psi.RedirectStandardOutput = $true
+$psi.RedirectStandardError = $true
+$psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+$psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+$psi.EnvironmentVariables['TEMP'] = 'd:\DBMusic\.gcmtmp'
+$psi.EnvironmentVariables['TMP']  = 'd:\DBMusic\.gcmtmp'
+$p = [System.Diagnostics.Process]::Start($psi)
+$p.StandardOutput.ReadToEnd(); $p.StandardError.ReadToEnd(); $p.WaitForExit()
+"EXIT=$($p.ExitCode)"
+Remove-Item "d:\DBMusic\.gcmtmp" -Recurse -Force
+```
+
+`-c http.proxy=...` 换成 `-c http.curloptResolve=github.com:443:20.27.177.113` 就是直连兜底版。
+
+### 4.3 什么情况下才真的找用户
+
+做完 4.2、代理和固定 IP 都试过，**仍然**报 `could not read Password`，才说明 Windows 凭据管理器里确实没有可用凭据。此时只让用户在 CMD 里跑一次 `git push` 并粘贴 token。
+
+不要因为推送失败就让用户去改 `~/.bdmusic/release-token.txt` 的仓库权限——**源码仓库的推送走系统凭据，跟发布用的 token 是两套东西**。
 
 **校验点**：
 
@@ -274,6 +324,10 @@ node .trae/skills/bdmusic-release/scripts/publish-release.mjs
 
 `publish-release.mjs` 只在用户明确同意发布后才执行；`--dry-run` 不算发布，随时可以跑。
 
+> **网络注意**：脚本用 `node:https` 直连，**不读系统代理**。本机实测直连能上传成功；直连不通时开代理的 **TUN 模式**（或临时全局代理）再跑，不要给脚本设 `HTTPS_PROXY`——Node 20 的 `node:https` 不认这个变量。
+> token 存成 `release-token.txt`（带 `.txt`）也能用，脚本第 3 个来源会兜住，不用非改名。
+> 校验时若 API 报 `rate limit exceeded`，改用网页版 releases 页面查 tag。
+
 `gh` 备选（仅当用户本人已经 `gh auth login` 过；先按本节第 6 小节确认 `gh auth status` 不是 `You are not logged into any GitHub hosts`）：
 
 ```powershell
@@ -308,7 +362,12 @@ curl.exe -s -H "User-Agent: BD-Music/1.2.1" https://api.github.com/repos/yantail
 | --- | --- |
 | `crypto.getRandomValues is not a function` | 用了默认 node v16，重做第 0 步 |
 | `npm run version:check` 报 tag 不一致 | 正常：tag 还没打；打完 tag 重跑 |
-| 推送超时 / 连不上 | 先看代理端口，再直连，最后 `http.curloptResolve`；三步都不行就报给用户 |
+| 推送超时 / 连不上 | 从注册表读真实代理端口（本机 7877），再直连，最后 `http.curloptResolve`；三步都不行就报给用户 |
+| `system-commandline-sentinel-files` 访问被拒绝 + `could not read Password` | 中文用户名导致 GCM 临时路径乱码。按第 4.2 节给 git 子进程单独设纯英文 `TEMP`，**不要让用户重新登录** |
+| `Password authentication is not supported for Git operations` | GitHub 早已禁用账号密码，凭据必须是 PAT（`ghp_`）或已存的 OAuth token；账号密码无论怎么用都会失败 |
+| 代理开着但 git 仍超时 | 端口未必是 7890，按注册表 `ProxyServer` 的实际值（本机 7877）；`push-with-fallback.mjs` 探不到这个端口 |
+| `curl` 能访问 GitHub 但 `git` 超时 | git 自己解析的 IP 不通，加 `-c http.curloptResolve=github.com:443:20.27.177.113` |
+| 校验时 API 报 `rate limit exceeded` | 未认证请求被限流；改用 HTML 页面抓 tag：`https://github.com/yantailor/BDMusic-releases/releases` 里的 `/releases/tag/vX.Y.Z` |
 | 打包产物缺某个 exe | 看 `release/builder-debug.yml`；重跑 `npm run build:win`，别手改 `electron-builder.yml` 里的命名 |
 | 发布时提示「本机没有找到发布 token」 | 正常，按第 6 步配置凭据；若建目录报 `Access denied`，把「交给用户手动做」那四步原样转给用户，脚本不会重试 |
 | 发布返回 401 / 403 | token 过期或权限不对（Contents 要 Read and write、仓库只选 `BDMusic-releases`）；重新生成后停下问用户，别反复试 |
