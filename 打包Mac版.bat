@@ -30,10 +30,10 @@ call npx.cmd electron-builder --mac || goto :err
 echo.
 echo ============================================================
 echo  macOS 打包完成！产物在 release\ 目录下：
-echo    BD-Music-1.0.0-x64.dmg     - Intel Mac 安装镜像
-echo    BD-Music-1.0.0-arm64.dmg   - Apple Silicon (M1/M2/M3) 安装镜像
-echo    BD-Music-1.0.0-x64.zip     - Intel Mac 免安装
-echo    BD-Music-1.0.0-arm64.zip   - Apple Silicon 免安装
+echo    BD-Music-1.1.0-x64.dmg     - Intel Mac 安装镜像
+echo    BD-Music-1.1.0-arm64.dmg   - Apple Silicon (M1/M2/M3) 安装镜像
+echo    BD-Music-1.1.0-x64.zip     - Intel Mac 免安装
+echo    BD-Music-1.1.0-arm64.zip   - Apple Silicon 免安装
 echo ============================================================
 echo.
 pause

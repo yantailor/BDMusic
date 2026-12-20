@@ -62,8 +62,8 @@
 5. 全部结束后，窗口会打印类似这样的路径：
    ```
    ✅ 打包完成！产物目录：/Users/你的用户名/Desktop/BD-Music-mac-source/release
-      BD-Music-1.0.0-mac-arm64.dmg  (108M)
-      BD-Music-1.0.0-mac-x64.dmg    (112M)
+      BD-Music-1.1.0-mac-arm64.dmg  (108M)
+      BD-Music-1.1.0-mac-x64.dmg    (112M)
    ```
    同时会自动打开「访达」里的 `release` 文件夹。最后按任意键关闭窗口。
 
@@ -74,8 +74,8 @@
 ## 五、安装 BD Music
 
 1. 在 `release` 文件夹里，按你的芯片选择 dmg：
-   - 苹果芯片（M 系列）→ **`BD-Music-1.0.0-mac-arm64.dmg`**
-   - Intel 芯片 → **`BD-Music-1.0.0-mac-x64.dmg`**
+   - 苹果芯片（M 系列）→ **`BD-Music-1.1.0-mac-arm64.dmg`**
+   - Intel 芯片 → **`BD-Music-1.1.0-mac-x64.dmg`**
 2. 双击打开 dmg，会出现一个窗口，里面是 `BD Music` 图标和 `Applications`（应用程序）文件夹；
 3. 把 **`BD Music` 图标拖到 `Applications` 上**，等进度条走完；
 4. 在桌面左侧/访达里点「推出」按钮，把 dmg 磁盘映像退出。

@@ -1,6 +1,9 @@
 appId: com.bdmusic.desktop
 productName: BD Music
 copyright: Copyright © 2026 BD Music
+# 项目没有接入 electron-updater：显式置空 publish，避免打出 latest.yml / latest-mac.yml
+# 这类当前无用的更新元数据（否则会从 git remote 推断出 GitHub 发布配置并自动生成）
+publish: null
 directories:
   output: release
   buildResources: build
@@ -56,9 +59,11 @@ mac:
       arch:
         - x64
         - arm64
-  hardenedRuntime: true
+  # CI（build-mac.yml）用 CSC_IDENTITY_AUTO_DISCOVERY=false 跳过签名，未签名包再开
+  # hardenedRuntime 会让 Gatekeeper 更容易判成「已损坏 / 无法验证」；正式签名时再改回 true
+  hardenedRuntime: false
   gatekeeperAssess: false
-  # 未签名时也能运行（第一次右键-打开），签名后可移除
+  # hardenedRuntime 关闭时 entitlements 不生效，这里保留给将来正式签名用
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
 dmg:
