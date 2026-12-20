@@ -3,9 +3,11 @@ import PlayerBar from './components/PlayerBar'
 import QueueDrawer from './components/QueueDrawer'
 import Sidebar from './components/Sidebar'
 import Toast from './components/Toast'
+import UpdatePrompt from './components/UpdatePrompt'
 import TopBar from './components/TopBar'
 import NowPlaying from './components/NowPlaying'
-import { adjustVolume, advance, initPlayer, previous, toggleMute, togglePlay } from './player'
+import LyricBridge from './components/LyricBridge'
+import { initPlayer, runMediaCommand } from './player'
 import { SHORTCUT_DEFS, isCapturingShortcut, matchCombo } from './shortcuts'
 import { useAppStore } from './store'
 import HomePage from './pages/Home'
@@ -135,6 +137,8 @@ export default function App() {
   const setCustomBackground = useAppStore((state) => state.setCustomBackground)
   const photoPosition = useAppStore((state) => state.photoPosition)
   const shortcuts = useAppStore((state) => state.shortcuts)
+  const setShortcutStatus = useAppStore((state) => state.setShortcutStatus)
+  const isPlaying = useAppStore((state) => state.isPlaying)
   const photoBg = PHOTO_BACKGROUNDS[background]
   const contentRef = useRef<HTMLElement>(null)
 
@@ -175,26 +179,7 @@ export default function App() {
         event.preventDefault()
         // 音量键支持按住连续调节，其余快捷键只在首次按下时触发
         if (event.repeat && matched.id !== 'volumeUp' && matched.id !== 'volumeDown') return
-        switch (matched.id) {
-          case 'playPause':
-            togglePlay()
-            return
-          case 'previous':
-            previous()
-            return
-          case 'next':
-            advance(true)
-            return
-          case 'volumeUp':
-            adjustVolume(0.05)
-            return
-          case 'volumeDown':
-            adjustVolume(-0.05)
-            return
-          case 'mute':
-            toggleMute()
-            return
-        }
+        runMediaCommand(matched.id)
       }
       if (event.code === 'ArrowLeft' && event.altKey) {
         event.preventDefault()
@@ -220,6 +205,48 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [shortcuts])
+
+  // 快捷键同步到主进程：带修饰键的组合注册为系统级热键，不带修饰键的只留在窗口内
+  useEffect(() => {
+    if (typeof window.bdMusic?.syncShortcuts !== 'function') return
+    void window.bdMusic
+      .syncShortcuts(shortcuts)
+      .then((status) => setShortcutStatus(status))
+      .catch(() => undefined)
+  }, [shortcuts, setShortcutStatus])
+
+  // 系统级热键与托盘菜单发来的命令，和窗口内快捷键走同一段播放逻辑
+  useEffect(() => {
+    if (typeof window.bdMusic?.onMediaCommand !== 'function') return
+    return window.bdMusic.onMediaCommand((command) => runMediaCommand(command))
+  }, [])
+
+  // 播放状态回报给主进程，托盘菜单里的播放 / 暂停文案跟着变
+  useEffect(() => {
+    if (typeof window.bdMusic?.setPlaybackState !== 'function') return
+    window.bdMusic.setPlaybackState(isPlaying)
+  }, [isPlaying])
+
+  // 输入焦点回报给主进程：焦点在输入框里时系统级热键自动让路，不打断打字
+  useEffect(() => {
+    if (typeof window.bdMusic?.setEditableFocus !== 'function') return
+    const update = (): void => {
+      const element = document.activeElement as HTMLElement | null
+      window.bdMusic.setEditableFocus(
+        Boolean(
+          element &&
+            (element.tagName === 'INPUT' || element.tagName === 'TEXTAREA' || element.isContentEditable)
+        )
+      )
+    }
+    update()
+    document.addEventListener('focusin', update)
+    document.addEventListener('focusout', update)
+    return () => {
+      document.removeEventListener('focusin', update)
+      document.removeEventListener('focusout', update)
+    }
+  }, [])
 
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 })
@@ -286,7 +313,9 @@ export default function App() {
         <NowPlaying />
         <QueueDrawer />
         <Toast />
+        <UpdatePrompt />
         <PersistLibrary />
+        <LyricBridge />
       </div>
     </ErrorBoundary>
   )

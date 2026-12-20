@@ -4771,6 +4771,52 @@ a {
   color: var(--muted-2);
 }
 
+/* ---------- 更新提示 ---------- */
+
+.update-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.update-summary {
+  margin: 0 2px;
+  font-size: 12px;
+  color: var(--muted-2);
+}
+
+/* 更新说明按纯文本展示：保留 Release 里的换行，超长时在弹窗内部滚动 */
+.update-notes {
+  margin: 0;
+  max-height: 42vh;
+  padding: 12px 14px;
+  border-radius: 12px;
+  overflow-y: auto;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  background: rgba(var(--overlay-rgb), 0.05);
+  border: 1px solid rgba(var(--line-rgb), 0.12);
+}
+
+.update-tip {
+  margin: 0 2px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--warm-text);
+}
+
+.update-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+}
+
 /* ---------- Toast ---------- */
 
 .toast {
@@ -5135,6 +5181,11 @@ html[data-platform='darwin'] .topbar {
   line-height: 1.5;
 }
 
+/* 系统层注册失败的快捷键提示：不影响原有排版，只换颜色 */
+.settings-label small.shortcut-conflict {
+  color: var(--danger-text);
+}
+
 .settings-control {
   display: flex;
   align-items: center;
@@ -5219,6 +5270,64 @@ html[data-platform='darwin'] .topbar {
   color: #fff;
   background: linear-gradient(135deg, rgba(75, 141, 255, 0.9), rgba(124, 96, 255, 0.85));
   border-color: transparent;
+}
+
+/* ---------- 设置页开关 / 桌面歌词 ---------- */
+
+.switch {
+  position: relative;
+  width: 46px;
+  height: 26px;
+  padding: 0;
+  flex: none;
+  border-radius: 13px;
+  background: rgba(var(--overlay-rgb), 0.12);
+  border: 1px solid rgba(var(--line-rgb), 0.16);
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+.switch:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.switch-knob {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(0, -50%);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+  transition: transform 0.18s ease;
+}
+
+.switch.is-on {
+  background: linear-gradient(135deg, var(--blue), var(--blue-2));
+  border-color: transparent;
+}
+
+.switch.is-on .switch-knob {
+  transform: translate(20px, -50%);
+}
+
+.lyric-size-control {
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+
+.lyric-size-slider {
+  width: 220px;
+}
+
+.lyric-size-value {
+  min-width: 52px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 
 .settings-note {
@@ -5351,33 +5460,6 @@ html[data-platform='darwin'] .topbar {
 
 .feedback-count {
   font-size: 11.5px;
-  color: var(--muted-2);
-}
-
-.feedback-config {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px dashed rgba(var(--line-rgb), 0.12);
-}
-
-.feedback-config-path {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.feedback-config-note {
-  margin: 8px 0 0;
-  font-size: 11.5px;
-  line-height: 1.6;
   color: var(--muted-2);
 }
 

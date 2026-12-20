@@ -1,8 +1,22 @@
-import { FileJson, FolderOpen, Github, HardDrive, Keyboard, Loader2, Palette, RotateCcw, RotateCw, Send, Trash2 } from 'lucide-react'
+import {
+  FolderOpen,
+  Github,
+  HardDrive,
+  Keyboard,
+  Loader2,
+  Monitor,
+  Palette,
+  RotateCcw,
+  RotateCw,
+  Send,
+  Trash2
+} from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { FEEDBACK_MAX_LENGTH } from '../../../shared/constants'
+import type { LyricStyle, LyricWindowState } from '../../../main/lyric-window'
 import BackgroundPicker from '../components/BackgroundPicker'
 import { ConfirmDialog } from '../components/Dialogs'
+import Slider from '../components/Slider'
 import {
   SHORTCUT_DEFS,
   comboFromEvent,
@@ -18,6 +32,16 @@ import { cn, formatBytes } from '../utils'
 
 const LIMITS = [512 * 1024 * 1024, 1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024, 8 * 1024 * 1024 * 1024]
 
+/** 桌面歌词的三种样式，和歌词窗口里的 data-style 一一对应 */
+const LYRIC_STYLES: Array<{ id: LyricStyle; name: string; hint: string }> = [
+  { id: 'minimal', name: '极简', hint: '只显示当前行，居中并带一圈细描边' },
+  { id: 'double', name: '双行', hint: '当前行加粗，下一行或译文半透明显示' },
+  { id: 'card', name: '卡片', hint: '半透明圆角底，更有分量、也更不挑背景' }
+]
+
+const LYRIC_FONT_MIN = 14
+const LYRIC_FONT_MAX = 72
+
 function bytesOf(info: CacheInfo | null, kind: string): number {
   return info?.kinds.find((item) => item.kind === kind)?.bytes || 0
 }
@@ -32,6 +56,7 @@ function ShortcutRow({
   onCapture: (id: ShortcutId | null) => void
 }) {
   const combo = useAppStore((state) => state.shortcuts[def.id])
+  const conflict = useAppStore((state) => state.shortcutConflicts.includes(def.id))
   const setShortcut = useAppStore((state) => state.setShortcut)
 
   useEffect(() => {
@@ -68,6 +93,7 @@ function ShortcutRow({
       <div className="settings-label">
         <strong>{def.label}</strong>
         <small>{def.hint}</small>
+        {conflict && <small className="shortcut-conflict">该组合被其他程序占用</small>}
       </div>
       <div className="settings-control shortcut-control">
         <button
@@ -116,7 +142,38 @@ export default function SettingsPage() {
   const setCapturing = useCallback((id: ShortcutId | null) => setCapturingId(id), [])
   const [feedback, setFeedback] = useState('')
   const [sending, setSending] = useState(false)
-  const [configPath, setConfigPath] = useState('')
+
+  // 桌面歌词的状态由主进程持有，设置页只做展示与转发
+  const lyricSupported = typeof window.bdMusic?.getLyricState === 'function'
+  const [lyricState, setLyricState] = useState<LyricWindowState | null>(null)
+  const [lyricSize, setLyricSize] = useState(28)
+
+  useEffect(() => {
+    if (typeof window.bdMusic?.getLyricState !== 'function') return undefined
+    let alive = true
+    void window.bdMusic
+      .getLyricState()
+      .then((state) => {
+        if (!alive) return
+        setLyricState(state)
+        setLyricSize(state.fontSize)
+      })
+      .catch(() => undefined)
+    const off = window.bdMusic.onLyricState((state) => {
+      setLyricState(state)
+      setLyricSize(state.fontSize)
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+
+  const changeLyricSize = useCallback((value: number) => {
+    const size = Math.round(Math.min(LYRIC_FONT_MAX, Math.max(LYRIC_FONT_MIN, value)))
+    setLyricSize(size)
+    if (typeof window.bdMusic?.setLyricFontSize === 'function') void window.bdMusic.setLyricFontSize(size)
+  }, [])
 
   const refresh = useCallback(async () => {
     if (typeof window.bdMusic?.getCacheInfo !== 'function') return
@@ -137,14 +194,6 @@ export default function SettingsPage() {
       .getVersion()
       .then((value) => setVersion(value))
       .catch(() => setVersion(''))
-  }, [])
-
-  useEffect(() => {
-    if (typeof window.bdMusic?.getFeedbackConfigPath !== 'function') return
-    window.bdMusic
-      .getFeedbackConfigPath()
-      .then((path) => setConfigPath(path))
-      .catch(() => setConfigPath(''))
   }, [])
 
   const changeDir = async (): Promise<void> => {
@@ -223,20 +272,6 @@ export default function SettingsPage() {
     }
   }
 
-  const openConfigFile = async (): Promise<void> => {
-    if (typeof window.bdMusic?.openFeedbackConfig !== 'function') {
-      showToast('当前版本暂不支持打开配置文件')
-      return
-    }
-    try {
-      const result = await window.bdMusic.openFeedbackConfig()
-      setConfigPath(result.path)
-      if (result.error) showToast('无法打开反馈配置文件')
-    } catch {
-      showToast('无法打开反馈配置文件')
-    }
-  }
-
   return (
     <div className="page">
       <div className="page-head">
@@ -271,6 +306,96 @@ export default function SettingsPage() {
           </span>
         </div>
         <BackgroundPicker />
+      </section>
+
+      <section className="settings-card">
+        <div className="settings-card-head">
+          <div>
+            <h2>桌面歌词</h2>
+            <p>独立浮窗常驻桌面最上层，只显示歌词；锁定后鼠标穿透，不会挡住桌面上的操作</p>
+          </div>
+          <span className="badge badge-blue">
+            <Monitor size={12} />
+            {lyricState?.visible ? '显示中' : '已关闭'}
+          </span>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>显示桌面歌词</strong>
+            <small>在屏幕底部弹出歌词浮窗，不进任务栏；没有歌词时显示「暂无歌词」</small>
+          </div>
+          <div className="settings-control">
+            <button
+              className={cn('switch', lyricState?.visible && 'is-on')}
+              role="switch"
+              aria-checked={lyricState?.visible ?? false}
+              aria-label="显示桌面歌词"
+              disabled={!lyricSupported}
+              onClick={() => void window.bdMusic.setLyricVisible(!lyricState?.visible)}
+            >
+              <span className="switch-knob" />
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>锁定歌词窗口</strong>
+            <small>锁定后窗口不响应鼠标，点击会穿透到下面的窗口；解锁后按住歌词即可拖动，位置自动记住</small>
+          </div>
+          <div className="settings-control">
+            <button
+              className={cn('switch', lyricState?.locked && 'is-on')}
+              role="switch"
+              aria-checked={lyricState?.locked ?? false}
+              aria-label="锁定歌词窗口"
+              disabled={!lyricSupported || !lyricState?.visible}
+              onClick={() => void window.bdMusic.setLyricLocked(!lyricState?.locked)}
+            >
+              <span className="switch-knob" />
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>歌词样式</strong>
+            <small>{LYRIC_STYLES.find((item) => item.id === lyricState?.style)?.hint || '选择歌词浮窗的排版风格'}</small>
+          </div>
+          <div className="settings-control limit-options">
+            {LYRIC_STYLES.map((item) => (
+              <button
+                key={item.id}
+                className={cn('limit-chip', lyricState?.style === item.id && 'is-active')}
+                title={item.hint}
+                disabled={!lyricSupported}
+                onClick={() => void window.bdMusic.setLyricStyle(item.id)}
+              >
+                {item.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>歌词字号</strong>
+            <small>{LYRIC_FONT_MIN}–{LYRIC_FONT_MAX}px 即时生效并记住，也能在歌词窗口里用 Ctrl+滚轮 调节</small>
+          </div>
+          <div className="settings-control lyric-size-control">
+            <Slider
+              value={lyricSize}
+              min={LYRIC_FONT_MIN}
+              max={LYRIC_FONT_MAX}
+              onInput={changeLyricSize}
+              onCommit={changeLyricSize}
+              className="lyric-size-slider"
+              ariaLabel="歌词字号"
+            />
+            <span className="lyric-size-value">{Math.round(lyricSize)} px</span>
+          </div>
+        </div>
       </section>
 
       <section className="settings-card">
@@ -369,7 +494,7 @@ export default function SettingsPage() {
         <div className="settings-card-head">
           <div>
             <h2>音乐快捷键</h2>
-            <p>在播放器任意页面按下即可控制音乐，输入框聚焦时快捷键自动失效</p>
+            <p>带 Ctrl / Shift / Alt / Win 的组合在其他软件里也能控制音乐；空格等无修饰键的键只在窗口内生效，输入框聚焦时自动让路</p>
           </div>
           <div className="settings-card-actions">
             <span className="badge badge-blue">
@@ -427,19 +552,6 @@ export default function SettingsPage() {
               {sending ? '提交中…' : '提交反馈'}
             </button>
           </div>
-
-          <div className="feedback-config">
-            <code className="feedback-config-path" title={configPath}>
-              {configPath || '读取中…'}
-            </code>
-            <button className="ghost-btn small" onClick={() => void openConfigFile()}>
-              <FileJson size={14} />
-              打开配置文件
-            </button>
-          </div>
-          <p className="feedback-config-note">
-            token 与仓库地址保存在上面这个文件里，修改后重启应用生效。
-          </p>
         </div>
       </section>
 

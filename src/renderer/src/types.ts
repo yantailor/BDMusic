@@ -23,7 +23,11 @@ export type {
   TasteProfile
 } from '../../main/music/types'
 
-export type { FeedbackConfigInfo, FeedbackResult } from '../../main/feedback'
+export type { FeedbackResult } from '../../main/feedback'
+
+export type { MediaCommand, ShortcutStatus } from '../../main/shortcuts'
+
+export type { UpdateInfo } from '../../main/update'
 
 export interface LyricLine {
   time: number

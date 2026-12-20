@@ -1,5 +1,13 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import type { FeedbackConfigInfo, FeedbackResult } from '../main/feedback'
+﻿import { contextBridge, ipcRenderer } from 'electron'
+import type { FeedbackResult } from '../main/feedback'
+import type {
+  LyricWindowPayload,
+  LyricStyle,
+  LyricTheme,
+  LyricWindowState
+} from '../main/lyric-window'
+import type { MediaCommand, ShortcutStatus } from '../main/shortcuts'
+import type { UpdateInfo } from '../main/update'
 import type {
   AlbumPageData,
   ArtistPageData,
@@ -64,9 +72,35 @@ const api = {
   isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  checkUpdate: (): Promise<UpdateInfo | null> => ipcRenderer.invoke('update:check'),
   sendFeedback: (content: string): Promise<FeedbackResult> => ipcRenderer.invoke('feedback:send', content),
-  getFeedbackConfigPath: (): Promise<string> => ipcRenderer.invoke('feedback:config-path'),
-  openFeedbackConfig: (): Promise<FeedbackConfigInfo> => ipcRenderer.invoke('feedback:open-config'),
+  syncShortcuts: (map: Record<string, string>): Promise<ShortcutStatus> =>
+    ipcRenderer.invoke('shortcuts:sync', map),
+  setPlaybackState: (isPlaying: boolean): void => ipcRenderer.send('playback:state', { isPlaying }),
+  setEditableFocus: (value: boolean): void => ipcRenderer.send('input:focus', value),
+  getLyricState: (): Promise<LyricWindowState> => ipcRenderer.invoke('lyric:get-state'),
+  setLyricVisible: (value: boolean): Promise<void> => ipcRenderer.invoke('lyric:set-visible', value),
+  setLyricLocked: (value: boolean): Promise<void> => ipcRenderer.invoke('lyric:set-locked', value),
+  setLyricStyle: (style: LyricStyle): Promise<void> => ipcRenderer.invoke('lyric:set-style', style),
+  setLyricFontSize: (size: number): Promise<void> => ipcRenderer.invoke('lyric:set-font-size', size),
+  setLyricTheme: (theme: LyricTheme): Promise<void> => ipcRenderer.invoke('lyric:set-theme', theme),
+  /** 主窗口把「当前行 / 译文 / 下一行 / 播放状态」交给主进程，再转给歌词窗口 */
+  pushLyric: (payload: LyricWindowPayload): void => ipcRenderer.send('lyric:push', payload),
+  onLyricState: (callback: (state: LyricWindowState) => void): (() => void) => {
+    const listener = (_event: unknown, state: LyricWindowState): void => callback(state)
+    ipcRenderer.on('lyric:state', listener)
+    return () => ipcRenderer.removeListener('lyric:state', listener)
+  },
+  onLyricPayload: (callback: (payload: LyricWindowPayload) => void): (() => void) => {
+    const listener = (_event: unknown, payload: LyricWindowPayload): void => callback(payload)
+    ipcRenderer.on('lyric:payload', listener)
+    return () => ipcRenderer.removeListener('lyric:payload', listener)
+  },
+  onMediaCommand: (callback: (command: MediaCommand) => void): (() => void) => {
+    const listener = (_event: unknown, command: MediaCommand): void => callback(command)
+    ipcRenderer.on('media:command', listener)
+    return () => ipcRenderer.removeListener('media:command', listener)
+  },
   onMaximized: (callback: (value: boolean) => void): (() => void) => {
     const listener = (_event: unknown, value: boolean): void => callback(value)
     ipcRenderer.on('window:maximized', listener)

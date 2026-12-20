@@ -522,6 +522,16 @@ html[data-theme="light"] .modal {
   box-shadow: 0 30px 80px rgba(20, 35, 70, 0.24);
 }
 
+html[data-theme="light"] .update-notes {
+  background: rgba(23, 43, 84, 0.04);
+  border-color: rgba(30, 64, 120, 0.12);
+  color: var(--muted);
+}
+
+html[data-theme="light"] .update-tip {
+  color: var(--warm-text);
+}
+
 html[data-theme="light"] .toast {
   background: rgba(255, 255, 255, 0.97);
   border-color: rgba(30, 64, 120, 0.16);

@@ -1,11 +1,31 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell, session } from 'electron'
+﻿import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  shell,
+  session,
+  webContents
+} from 'electron'
 import { appendFileSync, existsSync, mkdirSync, promises as fs } from 'fs'
 import { dirname, join } from 'path'
 import * as mediaCache from './media-cache'
-import { ensureFeedbackConfig, feedbackConfigPath, openFeedbackConfig, sendFeedback } from './feedback'
+import { sendFeedback } from './feedback'
+import * as lyric from './lyric-window'
 import { readLibrary, writeLibrary } from './music/store'
 import * as service from './music/service'
 import type { Song, TasteProfile } from './music/types'
+import {
+  setMediaDispatcher,
+  syncShortcuts,
+  unregisterShortcuts,
+  type MediaCommand
+} from './shortcuts'
+import { initThumbar, setThumbarPlaying } from './thumbar'
+import { createTray, destroyTray, refreshTrayMenu, setTrayPlaying } from './tray'
+import { checkUpdate } from './update'
 
 /**
  * 绿色版（portable）数据跟随 exe：electron-builder 的 portable 目标会把双击的 exe 所在目录
@@ -32,6 +52,60 @@ applyPortableUserData()
 mediaCache.registerMediaScheme()
 
 let mainWindow: BrowserWindow | null = null
+/** 窗口内是否有输入框 / textarea / contenteditable 正在编辑（由渲染层回报） */
+let editableFocused = false
+
+/** 把音乐控制命令交给渲染层，与窗口内快捷键执行同一段播放逻辑 */
+function sendMediaCommand(command: MediaCommand): void {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+  mainWindow.webContents.send('media:command', command)
+}
+
+/**
+ * 系统级热键的出口。热键被注册后会先被系统截走，渲染层的键盘监听收不到这次按键，
+ * 所以窗口在前台时也由这里转发；只在上面两种「正在输入」的场景让路。
+ */
+function dispatchGlobalCommand(command: MediaCommand): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isFocused()) {
+    // 输入框、textarea、contenteditable 里正在打字时不打断输入
+    if (editableFocused) return
+    // 焦点在 <webview> 里（内嵌站点的输入、播放页）时一并让路
+    const focused = webContents.getFocusedWebContents()
+    if (focused && focused !== mainWindow.webContents) return
+  }
+  sendMediaCommand(command)
+}
+
+function toggleMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady()) createWindow()
+    return
+  }
+  // 最小化时点击托盘只做恢复，不隐藏
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+    return
+  }
+  if (mainWindow.isVisible()) {
+    mainWindow.hide()
+    return
+  }
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady()) createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
 
 /** 崩溃日志统一落在 userData/crash.log，方便用户反馈问题时提供 */
 function crashLogPath(): string {
@@ -84,11 +158,13 @@ process.on('unhandledRejection', (reason) => {
   logCrash('unhandledRejection', reason)
 })
 
+/**
+ * 应用图标：打包后在 resources/icon.png（electron-builder extraResources），
+ * 直接跑构建产物时在仓库的 build/icon.png，两处都试一次。
+ */
 function appIconPath(): string | undefined {
-  const path = app.isPackaged
-    ? join(process.resourcesPath, 'icon.png')
-    : join(__dirname, '../../build/icon.png')
-  return existsSync(path) ? path : undefined
+  const candidates = [join(process.resourcesPath, 'icon.png'), join(__dirname, '../../build/icon.png')]
+  return candidates.find((path) => existsSync(path))
 }
 
 // 自定义背景图：压到合理尺寸后存成 JPEG，避免大图占用内存与存储
@@ -173,6 +249,13 @@ function createWindow(): void {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
+    // 任务栏缩略图按钮要等窗口真正出现在任务栏之后再挂
+    if (mainWindow) initThumbar(mainWindow, sendMediaCommand)
+  })
+
+  // 从托盘隐藏再显示时任务栏按钮会重建，这里补挂一次缩略图按钮
+  mainWindow.on('show', () => {
+    if (mainWindow) initThumbar(mainWindow, sendMediaCommand)
   })
 
   // 渲染进程崩溃（白屏）：先自动重载，连续崩溃才打断用户
@@ -243,6 +326,21 @@ function createWindow(): void {
           await new Promise((resolve) => setTimeout(resolve, 600))
           const image = await mainWindow.webContents.capturePage()
           await fs.writeFile(smokePath, image.toPNG())
+
+          // 桌面歌词等其他窗口一起截图，便于核对三种样式与主题
+          const extras = BrowserWindow.getAllWindows().filter(
+            (item) => item !== mainWindow && !item.isDestroyed()
+          )
+          const demo = process.env.BD_SMOKE_LYRIC_DEMO
+          if (extras.length && demo) {
+            for (const extra of extras) extra.webContents.send('lyric:payload', JSON.parse(demo))
+            await new Promise((resolve) => setTimeout(resolve, 400))
+          }
+          for (const [index, extra] of extras.entries()) {
+            const shot = await extra.webContents.capturePage()
+            const suffix = extras.length > 1 ? `-${index + 1}` : ''
+            await fs.writeFile(smokePath.replace(/\.png$/i, `${suffix}-lyric.png`), shot.toPNG())
+          }
         } catch (err) {
           console.error('smoke capture failed', err)
         } finally {
@@ -254,6 +352,8 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    // 主窗口关掉后歌词浮窗不能单独留着，否则会变成关不掉的孤儿窗口
+    lyric.destroyLyricWindow()
   })
 
   // 内嵌站点（B 站 / YouTube）加固：不给站点 preload / Node 能力
@@ -372,22 +472,37 @@ function registerIpc(): void {
   ipcMain.handle('window:close', () => mainWindow?.close())
   ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false)
 
+  ipcMain.handle('shortcuts:sync', (_event, map: Partial<Record<string, string>>) =>
+    syncShortcuts(map || {})
+  )
+  // 输入焦点：热键触发时据此判断是否该让路
+  ipcMain.on('input:focus', (_event, value: boolean) => {
+    editableFocused = Boolean(value)
+  })
+  // 渲染层播放状态变化：只用来刷新托盘菜单文案，播放状态仍以渲染层为准
+  ipcMain.on('playback:state', (_event, state: { isPlaying?: boolean }) => {
+    setTrayPlaying(Boolean(state?.isPlaying))
+    // 任务栏缩略图按钮的图标跟着播放状态换（播放中显示暂停图标）
+    setThumbarPlaying(Boolean(state?.isPlaying))
+  })
+
+  // 桌面歌词：开关、样式、字号、主题都由主进程保存，歌词内容由主窗口渲染层推进来
+  ipcMain.handle('lyric:get-state', () => lyric.getLyricState())
+  ipcMain.handle('lyric:set-visible', (_event, value: boolean) => lyric.setLyricVisible(Boolean(value)))
+  ipcMain.handle('lyric:set-locked', (_event, value: boolean) => lyric.setLyricLocked(Boolean(value)))
+  ipcMain.handle('lyric:set-style', (_event, style: string) => lyric.setLyricStyle(style))
+  ipcMain.handle('lyric:set-font-size', (_event, size: number) => lyric.setLyricFontSize(size))
+  ipcMain.handle('lyric:set-theme', (_event, theme: string) => lyric.setLyricTheme(theme))
+  ipcMain.on('lyric:push', (_event, payload: lyric.LyricWindowPayload | null) => lyric.pushLyric(payload))
+
   ipcMain.handle('app:open-external', (_event, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url)
     return undefined
   })
   ipcMain.handle('app:version', () => app.getVersion())
+  ipcMain.handle('update:check', () => checkUpdate())
 
   ipcMain.handle('feedback:send', (_event, content: string) => sendFeedback(content))
-  ipcMain.handle('feedback:config-path', async () => {
-    try {
-      await ensureFeedbackConfig()
-    } catch {
-      // 配置文件格式有误时仍返回路径，交给用户自己修正
-    }
-    return feedbackConfigPath()
-  })
-  ipcMain.handle('feedback:open-config', () => openFeedbackConfig())
 }
 
 // 内嵌视频站使用的独立会话分区（登录态 / Cookie 各自隔离，且不和音乐接口共用）
@@ -500,7 +615,27 @@ if (!hasSingleInstanceLock) {
     mediaCache.registerMediaProtocol()
     void mediaCache.ensureCacheReady()
     registerIpc()
+    setMediaDispatcher(dispatchGlobalCommand)
+    // 托盘勾选状态、设置页开关都跟着歌词窗口状态走
+    lyric.onLyricStateChange(() => {
+      refreshTrayMenu()
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('lyric:state', lyric.getLyricState())
+      }
+    })
     createWindow()
+    createTray({
+      iconPath: appIconPath(),
+      onCommand: sendMediaCommand,
+      onToggleWindow: toggleMainWindow,
+      onShowWindow: showMainWindow,
+      isLyricVisible: () => lyric.getLyricState().visible,
+      isLyricLocked: () => lyric.getLyricState().locked,
+      onToggleLyric: () => lyric.setLyricVisible(!lyric.getLyricState().visible),
+      onToggleLyricLock: () => lyric.setLyricLocked(!lyric.getLyricState().locked)
+    })
+    // 上次退出时歌词是开着的话，这次启动直接恢复
+    lyric.initLyricWindow()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -510,4 +645,11 @@ if (!hasSingleInstanceLock) {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+// 退出前释放系统级热键、托盘图标与歌词浮窗，避免残留占用和幽灵窗口
+app.on('will-quit', () => {
+  unregisterShortcuts()
+  destroyTray()
+  lyric.destroyLyricWindow()
 })

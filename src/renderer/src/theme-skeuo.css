@@ -1293,6 +1293,17 @@ html[data-theme="skeuo"] .modal-head h3 {
   text-shadow: none;
 }
 
+html[data-theme="skeuo"] .update-notes {
+  border-radius: 10px;
+  background: var(--sk-surface);
+  border: 1px solid var(--sk-hairline-soft);
+  box-shadow: var(--sk-inner-top);
+}
+
+html[data-theme="skeuo"] .update-tip {
+  color: var(--sk-accent);
+}
+
 html[data-theme="skeuo"] .picker-row {
   border-radius: 10px;
 }
@@ -2151,6 +2162,10 @@ html[data-theme="skeuo"] .settings-label small {
   color: rgba(255, 255, 255, 0.42);
 }
 
+html[data-theme="skeuo"] .settings-label small.shortcut-conflict {
+  color: var(--danger-text);
+}
+
 html[data-theme="skeuo"] .settings-note {
   color: rgba(255, 255, 255, 0.44);
 }
@@ -2236,18 +2251,6 @@ html[data-theme="skeuo"] .feedback-input:focus {
 }
 
 html[data-theme="skeuo"] .feedback-count {
-  color: rgba(255, 255, 255, 0.36);
-}
-
-html[data-theme="skeuo"] .feedback-config {
-  border-top: 1px solid var(--sk-hairline-soft);
-}
-
-html[data-theme="skeuo"] .feedback-config-path {
-  color: rgba(255, 255, 255, 0.42);
-}
-
-html[data-theme="skeuo"] .feedback-config-note {
   color: rgba(255, 255, 255, 0.36);
 }
 

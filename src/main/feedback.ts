@@ -1,4 +1,4 @@
-import { app, shell } from 'electron'
+import { app } from 'electron'
 import { mkdir, readFile, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { release } from 'os'
@@ -49,19 +49,13 @@ interface FeedbackConfig {
   repo: string
 }
 
-export interface FeedbackConfigInfo {
-  path: string
-  /** 打开文件失败时的原因，成功时为空 */
-  error?: string
-}
-
 function configDir(): string {
   // 与应用数据目录保持一致（绿色版会指向 exe 同级的 data 目录），不再单独用 bdmusic 目录
   return app.getPath('userData')
 }
 
 /** 配置文件绝对路径（%APPDATA%\bd-music\feedback.json） */
-export function feedbackConfigPath(): string {
+function feedbackConfigPath(): string {
   return join(configDir(), FEEDBACK_CONFIG_FILE)
 }
 
@@ -100,18 +94,6 @@ export async function ensureFeedbackConfig(): Promise<FeedbackConfig> {
   const repo = typeof parsed.repo === 'string' ? parsed.repo.trim() : ''
   if (token && REPO_PATTERN.test(repo)) return { token, repo }
   throw new Error('反馈配置文件内容不完整，请检查 token 与 repo 字段')
-}
-
-/** 打开本地反馈配置文件，方便用户直接修改 token / 仓库 */
-export async function openFeedbackConfig(): Promise<FeedbackConfigInfo> {
-  try {
-    await ensureFeedbackConfig()
-  } catch {
-    // 文件存在但格式有问题时也允许打开，让用户自行修正
-  }
-  const path = feedbackConfigPath()
-  const error = await shell.openPath(path)
-  return { path, error: error || undefined }
 }
 
 function buildIssue(content: string): { title: string; body: string } {
