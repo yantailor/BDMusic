@@ -139,6 +139,8 @@ export default function App() {
   const shortcuts = useAppStore((state) => state.shortcuts)
   const setShortcutStatus = useAppStore((state) => state.setShortcutStatus)
   const isPlaying = useAppStore((state) => state.isPlaying)
+  // 当前歌曲变化时把专辑与歌名一起交给主进程，用于任务栏悬停提示
+  const currentSong = useAppStore((state) => state.queue[state.currentIndex])
   const photoBg = PHOTO_BACKGROUNDS[background]
   const contentRef = useRef<HTMLElement>(null)
 
@@ -221,11 +223,14 @@ export default function App() {
     return window.bdMusic.onMediaCommand((command) => runMediaCommand(command))
   }, [])
 
-  // 播放状态回报给主进程，托盘菜单里的播放 / 暂停文案跟着变
+  // 播放状态与当前歌曲回报给主进程：托盘菜单文案、任务栏图标和窗口标题都跟着变
   useEffect(() => {
     if (typeof window.bdMusic?.setPlaybackState !== 'function') return
-    window.bdMusic.setPlaybackState(isPlaying)
-  }, [isPlaying])
+    window.bdMusic.setPlaybackState(
+      isPlaying,
+      currentSong ? { name: currentSong.name, album: currentSong.album?.name } : null
+    )
+  }, [isPlaying, currentSong])
 
   // 输入焦点回报给主进程：焦点在输入框里时系统级热键自动让路，不打断打字
   useEffect(() => {

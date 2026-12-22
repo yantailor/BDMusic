@@ -1,3 +1,13 @@
+import { queueFeatureAnalysis, warmFeatureBacklog } from './recommend/audio'
+import {
+  discardTrackSession,
+  finishTrackSession,
+  flushEvents,
+  noteDislike,
+  noteSearchClick,
+  startTrackSession,
+  updatePlaybackProgress
+} from './recommend/events'
 import { buildTasteProfile, getCurrentSong, useAppStore } from './store'
 import type { MediaCommand, Song } from './types'
 import { parseLrc } from './utils'
@@ -119,8 +129,10 @@ async function startCandidate(
   }
   if (record) {
     store().recordPlay(song)
-    updateMediaSession(song)
     prefetchNext()
+    // 行为日志：播放开始；音频稳定后再排队做真实音频特征分析
+    startTrackSession(song, Number.isFinite(audio.duration) ? audio.duration * 1000 : song.duration)
+    window.setTimeout(() => queueFeatureAnalysis(song), 3000)
   }
 
   if (desiredPlaying) {
@@ -156,6 +168,8 @@ async function loadCurrent(): Promise<void> {
   const seq = ++loadSeq
 
   desiredPlaying = true
+  // 同一首歌重新加载时保留原会话，不同歌则按切歌结算（记完播 / 跳过）
+  finishTrackSession('switch', song?.id)
   // 切歌的第一时间停掉上一首，避免“界面换歌、声音还在放旧歌”
   releaseAudio()
   state.setPlaying(false)
@@ -168,6 +182,9 @@ async function loadCurrent(): Promise<void> {
     state.setLoading(false)
     return
   }
+
+  // 切歌就先把新歌信息推给系统浮窗，不等音源解析完成
+  updateMediaSession(song)
 
   state.setLoading(true)
   void loadLyrics(song, seq)
@@ -209,6 +226,8 @@ async function loadCurrent(): Promise<void> {
   state.setPlaySource(null)
   desiredPlaying = false
   releaseAudio()
+  // 音源失败不算用户跳过，丢弃本次会话不写行为日志
+  discardTrackSession()
 
   // 失败次数记到具体这首歌头上：单曲循环里的坏歌只消耗自己的次数
   songFailures.set(song.id, (songFailures.get(song.id) || 0) + 1)
@@ -267,6 +286,7 @@ function skipAfterStreamFailure(song: Song): void {
   const state = store()
   songFailures.set(song.id, (songFailures.get(song.id) || 0) + 1)
   activeCandidates = []
+  discardTrackSession()
   const nextIndex = nextIndexAfterFailure()
   if (nextIndex === null) {
     songFailures.clear()
@@ -506,6 +526,7 @@ function cancelPendingLoad(): void {
   loadSeq += 1
   desiredPlaying = false
   releaseAudio()
+  discardTrackSession()
   const state = store()
   state.setLoading(false)
   state.setPlaying(false)
@@ -539,6 +560,26 @@ export function togglePlay(): void {
   }
 }
 
+/**
+ * 「不喜欢」：记一条强负向事件，把这首歌从队列里去掉（当前播放的会被立刻跳过），
+ * 之后排序会对同一歌手与特征相近的候选降权，跨歌手同样生效。
+ */
+export function dislikeSong(song: Song): void {
+  const state = store()
+  // 先丢弃播放会话，避免这次「不喜欢」又被结算成一次完播
+  discardTrackSession()
+  noteDislike(song)
+  flushEvents()
+  if (state.likes.some((item) => item.id === song.id)) state.toggleLike(song)
+  const index = state.queue.findIndex((item) => item.id === song.id)
+  if (index >= 0) {
+    state.removeFromQueue(index)
+    state.showToast('已记录不喜欢，类似推荐会减少')
+    return
+  }
+  state.showToast('已记录不喜欢，类似推荐会减少')
+}
+
 export function playSongs(songs: Song[], index = 0): void {
   if (!songs.length) return
   store().setQueue(songs, index)
@@ -570,12 +611,15 @@ export function toggleMute(): void {
 }
 
 export function playSong(song: Song, context?: Song[]): void {
+  const state = store()
+  // 从搜索页点开的歌算一次 search_click，帮助推荐区分「主动找的」与「推给你的」
+  const route = state.navStack[state.navIndex]
+  if (route?.page === 'search') noteSearchClick(song)
   if (context && context.length) {
     const index = Math.max(0, context.findIndex((item) => item.id === song.id))
     playSongs(context, index)
     return
   }
-  const state = store()
   const existing = state.queue.findIndex((item) => item.id === song.id)
   if (existing >= 0) {
     state.setIndex(existing)
@@ -670,18 +714,24 @@ export function initPlayer(): void {
   if (initialized) return
   initialized = true
 
+  initMediaSession()
+
   audio.addEventListener('timeupdate', () => {
     const state = store()
     state.setProgress(audio.currentTime * 1000)
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       state.setDuration(audio.duration * 1000)
     }
+    updatePlaybackProgress(audio.currentTime * 1000, audio.duration * 1000)
   })
   audio.addEventListener('play', () => store().setPlaying(true))
   audio.addEventListener('pause', () => {
     if (!audio.ended) store().setPlaying(false)
   })
-  audio.addEventListener('ended', () => advance(false))
+  audio.addEventListener('ended', () => {
+    finishTrackSession('ended')
+    advance(false)
+  })
   audio.addEventListener('error', () => {
     // 空 src 的 error 来自 releaseAudio / 切歌释放，不算断流
     if (!audio.src) return
@@ -723,4 +773,8 @@ export function initPlayer(): void {
   if (useAppStore.getState().queue.length) {
     void loadCurrent()
   }
+
+  // 推荐模块：空闲时补算历史曲目的音频特征；退出前把行为事件刷给主进程
+  window.setTimeout(() => void warmFeatureBacklog(4), 6000)
+  window.addEventListener('beforeunload', () => flushEvents())
 }

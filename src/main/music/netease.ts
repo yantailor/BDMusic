@@ -475,6 +475,15 @@ export async function getHotPlaylists(limit = 12): Promise<PlaylistSummary[]> {
   return (data?.playlists || []).map(mapPlaylist)
 }
 
+/** 按分类取热门歌单（推荐模块用分类标签当流派信号） */
+export async function getPlaylistListByCat(cat: string, limit = 3): Promise<PlaylistSummary[]> {
+  const data = await request<any>(
+    `${BASE}/api/playlist/list?cat=${encodeURIComponent(cat)}&order=hot&offset=0&total=false&limit=${limit}`,
+    { headers: NET_EASE_HEADERS, timeout: 12000 }
+  )
+  return (data?.playlists || []).map(mapPlaylist)
+}
+
 export async function getToplist(): Promise<ChartSummary[]> {
   const data = await request<any>(`${BASE}/api/toplist`, { headers: NET_EASE_HEADERS })
   return (data?.list || []).slice(0, 8).map((item: any) => ({

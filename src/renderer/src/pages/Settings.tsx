@@ -9,7 +9,8 @@ import {
   RotateCcw,
   RotateCw,
   Send,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { FEEDBACK_MAX_LENGTH } from '../../../shared/constants'
@@ -28,7 +29,7 @@ import {
 } from '../shortcuts'
 import { useAppStore } from '../store'
 import { BACKGROUNDS } from '../backgrounds'
-import type { CacheInfo, UpdateInfo } from '../types'
+import type { CacheInfo, RecommendStats, UpdateInfo } from '../types'
 import { cn, formatBytes } from '../utils'
 
 const LIMITS = [512 * 1024 * 1024, 1024 * 1024 * 1024, 2 * 1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024, 8 * 1024 * 1024 * 1024]
@@ -136,6 +137,7 @@ export default function SettingsPage() {
       ? '自定义图片'
       : BACKGROUNDS.find((item) => item.id === background)?.name || '无背景'
   const [info, setInfo] = useState<CacheInfo | null>(null)
+  const [recommend, setRecommend] = useState<RecommendStats | null>(null)
   const [version, setVersion] = useState('')
   const [busy, setBusy] = useState('')
   const [checking, setChecking] = useState(false)
@@ -190,6 +192,40 @@ export default function SettingsPage() {
   useEffect(() => {
     void refresh()
   }, [refresh])
+
+  // 个性化推荐的本机状态：曲库 / 特征覆盖 / 行为条数 / 召回权重
+  const refreshRecommend = useCallback(async () => {
+    if (typeof window.bdMusic?.getRecommendStats !== 'function') return
+    try {
+      setRecommend(await window.bdMusic.getRecommendStats())
+    } catch {
+      /* 状态读取失败不影响设置页其它功能 */
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshRecommend()
+  }, [refreshRecommend])
+
+  const resetRecommend = async (): Promise<void> => {
+    if (typeof window.bdMusic?.resetRecommendConfig !== 'function') return
+    try {
+      setRecommend(await window.bdMusic.resetRecommendConfig())
+      showToast('推荐权重已恢复默认')
+    } catch {
+      showToast('推荐权重重置失败')
+    }
+  }
+
+  const clearDislikes = async (): Promise<void> => {
+    if (typeof window.bdMusic?.clearRecommendDislikes !== 'function') return
+    try {
+      setRecommend(await window.bdMusic.clearRecommendDislikes())
+      showToast('已清除「不喜欢」记录')
+    } catch {
+      showToast('清除失败')
+    }
+  }
 
   useEffect(() => {
     if (typeof window.bdMusic?.getVersion !== 'function') return
@@ -506,6 +542,62 @@ export default function SettingsPage() {
             <button className="ghost-btn danger" onClick={() => setConfirmOpen(true)} disabled={Boolean(busy)}>
               {busy === 'clear' ? <Loader2 size={14} className="spin" /> : <Trash2 size={14} />}
               清空缓存
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="settings-card">
+        <div className="settings-card-head">
+          <div>
+            <h2>个性化推荐</h2>
+            <p>推荐按「音频特征 + 本地共现 + 短期兴趣」多路召回，权重存在本机 JSON 文件里，可随时恢复默认</p>
+          </div>
+          <span className="badge badge-blue">
+            {recommend?.model.trained ? '完播模型已训练' : '规则打分'}
+          </span>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>本机数据</strong>
+            <small>
+              曲库 {recommend?.catalogTracks ?? 0} 首 · 已提取特征 {recommend?.featureTracks ?? 0} 首（其中真实音频特征{' '}
+              {recommend?.audioFeatureTracks ?? 0} 首）· 行为记录 {recommend?.events ?? 0} 条
+            </small>
+          </div>
+          <div className="settings-control">
+            <span className="badge badge-blue">完播 {recommend?.completes ?? 0} 首</span>
+            <span className="badge badge-blue">不喜欢 {recommend?.dislikes ?? 0} 首</span>
+            <span className="badge badge-blue">共现 {recommend?.cooccurrencePairs ?? 0} 对</span>
+            <span className="badge badge-blue">
+              风格簇 {recommend?.clusters.k ?? 0} 个 / {recommend?.clusters.assigned ?? 0} 首
+            </span>
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>召回权重</strong>
+            <small>
+              相似度 {recommend?.weights.i2i.toFixed(2) ?? '—'} · 共现{' '}
+              {recommend?.weights.cooccurrence.toFixed(2) ?? '—'} · 相近歌手{' '}
+              {recommend?.weights.artist.toFixed(2) ?? '—'} · 短期情绪 {recommend?.weights.mood.toFixed(2) ?? '—'}
+            </small>
+            <small>不喜欢降权幅度写在 recommend_config.json 里，重启后生效并从文件恢复</small>
+          </div>
+          <div className="settings-control">
+            <button className="ghost-btn small" onClick={() => void refreshRecommend()}>
+              <RotateCw size={13} />
+              刷新
+            </button>
+            <button className="ghost-btn small" onClick={() => void resetRecommend()}>
+              <RotateCcw size={13} />
+              恢复默认权重
+            </button>
+            <button className="ghost-btn small" onClick={() => void clearDislikes()}>
+              <X size={13} />
+              清除不喜欢
             </button>
           </div>
         </div>

@@ -12,13 +12,14 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  ThumbsDown,
   Volume1,
   Volume2,
   VolumeX
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { advance, previous, seek, togglePlay } from '../player'
+import { advance, dislikeSong, previous, seek, togglePlay } from '../player'
 import { useAppStore, type PlayMode } from '../store'
 import { cn, formatTime } from '../utils'
 import Cover from './Cover'
@@ -167,6 +168,15 @@ export default function PlayerBar() {
           aria-label="喜欢"
         >
           <Heart size={17} fill={isLiked ? 'currentColor' : 'none'} />
+        </button>
+        <button
+          className="icon-btn player-dislike"
+          disabled={!song}
+          onClick={() => song && dislikeSong(song)}
+          aria-label="不喜欢"
+          title="不喜欢：减少同歌手与相似风格推荐"
+        >
+          <ThumbsDown size={17} />
         </button>
       </div>
 

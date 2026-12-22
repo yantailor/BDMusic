@@ -28,6 +28,11 @@ import type {
   SourceStatus,
   TasteProfile
 } from '../main/music/types'
+import type {
+  AudioFeaturePayload,
+  RecommendEvent,
+  RecommendStats
+} from '../main/recommend/types'
 
 const api = {
   platform: process.platform,
@@ -52,6 +57,19 @@ const api = {
   checkSources: (song: Song, force?: boolean): Promise<SourceStatus[]> =>
     ipcRenderer.invoke('music:sources', song, Boolean(force)),
   getLyric: (song: Song): Promise<LyricPayload> => ipcRenderer.invoke('music:lyric', song),
+  /** 行为事件上报：play / complete / skip / like / add_to_playlist / search_click */
+  logRecommendEvents: (events: RecommendEvent[]): void => ipcRenderer.send('recommend:events', events),
+  /** 音频特征回传：渲染层用 Web Audio 解码计算后交给主进程写特征库 */
+  saveAudioFeatures: (payload: AudioFeaturePayload): Promise<void> =>
+    ipcRenderer.invoke('recommend:audio-features', payload),
+  /** 分析前先要本地缓存音频的原始字节，返回 null 表示暂无可用音频 */
+  getAudioFeatureSource: (song: Song): Promise<Uint8Array | null> =>
+    ipcRenderer.invoke('recommend:audio-source', song),
+  /** 启动后补算历史曲目的特征 */
+  getFeatureBacklog: (limit: number): Promise<Song[]> => ipcRenderer.invoke('recommend:backlog', limit),
+  getRecommendStats: (): Promise<RecommendStats> => ipcRenderer.invoke('recommend:stats'),
+  resetRecommendConfig: (): Promise<RecommendStats> => ipcRenderer.invoke('recommend:reset'),
+  clearRecommendDislikes: (): Promise<RecommendStats> => ipcRenderer.invoke('recommend:clear-dislikes'),
   getArtist: (id: string): Promise<ArtistPageData> => ipcRenderer.invoke('music:artist', id),
   getArtistSongs: (id: string, offset: number, limit: number): Promise<ArtistSongsPage> =>
     ipcRenderer.invoke('music:artist-songs', id, offset, limit),
@@ -77,7 +95,8 @@ const api = {
   sendFeedback: (content: string): Promise<FeedbackResult> => ipcRenderer.invoke('feedback:send', content),
   syncShortcuts: (map: Record<string, string>): Promise<ShortcutStatus> =>
     ipcRenderer.invoke('shortcuts:sync', map),
-  setPlaybackState: (isPlaying: boolean): void => ipcRenderer.send('playback:state', { isPlaying }),
+  setPlaybackState: (isPlaying: boolean, nowPlaying?: { name?: string; album?: string } | null): void =>
+    ipcRenderer.send('playback:state', { isPlaying, nowPlaying }),
   setEditableFocus: (value: boolean): void => ipcRenderer.send('input:focus', value),
   getLyricState: (): Promise<LyricWindowState> => ipcRenderer.invoke('lyric:get-state'),
   setLyricVisible: (value: boolean): Promise<void> => ipcRenderer.invoke('lyric:set-visible', value),

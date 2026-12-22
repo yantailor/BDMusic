@@ -418,6 +418,11 @@ async function cachePut(kind: CacheKind, key: string, data: Buffer, ext: string)
   return entry
 }
 
+/** 只查缓存、不触发下载：补算历史特征时用，避免为了分析而大量后台下载 */
+export function peekCachedAudioUrl(remoteUrl: string): Promise<string | null> {
+  return getCachedAudioUrl(remoteUrl)
+}
+
 /** 音频是否已缓存，返回可直接播放的本地地址 */
 export async function getCachedAudioUrl(remoteUrl: string): Promise<string | null> {
   const entry = await cacheGet('audio', remoteUrl)
@@ -442,6 +447,49 @@ export function warmAudioCache(remoteUrl: string): void {
     .catch(() => undefined)
     .finally(() => audioWarming.delete(remoteUrl))
   audioWarming.set(remoteUrl, task)
+}
+
+/**
+ * 推荐模块做音频特征分析前，确保音频已经在本地缓存里，返回可直接 fetch 的本地地址。
+ * 已缓存时立即返回；未缓存时等下载完成（带超时），失败返回 null。
+ */
+export async function ensureCachedAudioUrl(remoteUrl: string, timeoutMs = 15_000): Promise<string | null> {
+  if (!/^https?:\/\//i.test(remoteUrl)) return null
+  const cached = await getCachedAudioUrl(remoteUrl)
+  if (cached) return cached
+  warmAudioCache(remoteUrl)
+  const task = audioWarming.get(remoteUrl)
+  if (task) {
+    await Promise.race([task, new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))])
+  }
+  return getCachedAudioUrl(remoteUrl)
+}
+
+/**
+ * 读取本地缓存音频的原始字节：渲染层的 Web Audio 需要 PCM，走 IPC 拿字节比
+ * 自定义协议 fetch 更稳（不受渲染层跨协议限制），也省掉一次重复下载。
+ */
+export async function readCachedAudio(remoteUrl: string, timeoutMs = 15_000): Promise<Buffer | null> {
+  // 单首音频上限 24MB，超出时放弃分析，避免一次 IPC 传输过大
+  const MAX_ANALYZE_BYTES = 24 * 1024 * 1024
+  const local = await ensureCachedAudioUrl(remoteUrl, timeoutMs)
+  if (!local) return null
+  let relative = ''
+  try {
+    relative = decodeURIComponent(new URL(local).pathname).replace(/^\/+/, '')
+  } catch {
+    return null
+  }
+  const root = resolve(cacheDir)
+  const target = resolve(join(root, relative))
+  if (target !== root && !target.startsWith(root + sep)) return null
+  try {
+    const stat = await fs.stat(target)
+    if (!stat.isFile() || stat.size > MAX_ANALYZE_BYTES) return null
+    return await fs.readFile(target)
+  } catch {
+    return null
+  }
 }
 
 /** 封面地址转本地缓存地址；失败返回 null 由渲染层回退到远程地址 */

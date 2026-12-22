@@ -12,6 +12,7 @@ export type {
   PlaylistDetail,
   PlaylistSummary,
   RecommendResult,
+  RecommendMetrics,
   ResolvePlayResult,
   SearchAlbumsPage,
   SearchArtistsPage,
@@ -24,6 +25,13 @@ export type {
 } from '../../main/music/types'
 
 export type { FeedbackResult } from '../../main/feedback'
+
+export type {
+  AudioFeatureBlock,
+  AudioFeaturePayload,
+  RecommendEvent,
+  RecommendStats
+} from '../../main/recommend/types'
 
 export type { MediaCommand, ShortcutStatus } from '../../main/shortcuts'
 

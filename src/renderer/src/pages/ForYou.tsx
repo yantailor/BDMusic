@@ -103,6 +103,19 @@ export default function ForYouPage() {
         </div>
       )}
 
+      {result?.metrics && songs.length > 0 && (
+        <div className="seed-row">
+          <span>本批指标</span>
+          <span className="seed-chip">歌手 {result.metrics.artistDiversity} 位</span>
+          <span className="seed-chip">新面孔 {Math.round(result.metrics.novelty * 100)}%</span>
+          <span className="seed-chip">音频特征覆盖 {Math.round(result.metrics.featureCoverage * 100)}%</span>
+          {result.metrics.featureCoverage > 0 && (
+            <span className="seed-chip">风格相似度 {result.metrics.audioSimilarityMedian.toFixed(2)}</span>
+          )}
+          <span className="seed-tip">跨歌手按风格 / 情绪 / 节奏挑选，不再只推同一位歌手</span>
+        </div>
+      )}
+
       <section className="section">
         <SectionHead title={`第 ${page} 批推荐`} subtitle={`${songs.length} 首`} />
         {songs.length ? (

@@ -1,11 +1,70 @@
-import { Heart, ListPlus, Play, Trash2 } from 'lucide-react'
+import { Heart, ListPlus, Play, ThumbsDown, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { playSong } from '../player'
+import { dislikeSong, playSong } from '../player'
 import { useAppStore } from '../store'
 import type { Song } from '../types'
 import { artistsText, cn, formatTime } from '../utils'
 import Cover from './Cover'
 import { PlaylistPicker } from './Dialogs'
+
+interface SongMenuState {
+  song: Song
+  x: number
+  y: number
+}
+
+/** 歌曲右键菜单：目前只放「不喜欢」，点了立刻记录负向事件并跳过 */
+function SongContextMenu({ state, onClose }: { state: SongMenuState | null; onClose: () => void }) {
+  useEffect(() => {
+    if (!state) return
+    const close = () => onClose()
+    window.addEventListener('click', close)
+    window.addEventListener('scroll', close, true)
+    window.addEventListener('contextmenu', close)
+    window.addEventListener('resize', close)
+    return () => {
+      window.removeEventListener('click', close)
+      window.removeEventListener('scroll', close, true)
+      window.removeEventListener('contextmenu', close)
+      window.removeEventListener('resize', close)
+    }
+  }, [state, onClose])
+
+  if (!state) return null
+  return (
+    <div className="song-menu" style={{ left: state.x, top: state.y }} onClick={(event) => event.stopPropagation()}>
+      <button
+        className="song-menu-item danger"
+        onClick={() => {
+          dislikeSong(state.song)
+          onClose()
+        }}
+      >
+        <ThumbsDown size={14} />
+        不喜欢
+      </button>
+    </div>
+  )
+}
+
+function useSongMenu(): {
+  state: SongMenuState | null
+  open: (song: Song, event: React.MouseEvent) => void
+  close: () => void
+} {
+  const [state, setState] = useState<SongMenuState | null>(null)
+  const open = (song: Song, event: React.MouseEvent): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    setState({
+      song,
+      // 贴边时向内收，菜单不会被窗口裁掉
+      x: Math.min(event.clientX, Math.max(8, window.innerWidth - 168)),
+      y: Math.min(event.clientY, Math.max(8, window.innerHeight - 92))
+    })
+  }
+  return { state, open, close: () => setState(null) }
+}
 
 function Equalizer({ playing }: { playing: boolean }) {
   return (
@@ -46,6 +105,7 @@ export default function SongTable({
   const navigate = useAppStore((state) => state.navigate)
   const [pickerSong, setPickerSong] = useState<Song | null>(null)
   const liked = useMemo(() => new Set(likes.map((song) => song.id)), [likes])
+  const menu = useSongMenu()
 
   if (!songs.length) {
     return <div className="empty-inline">{emptyText}</div>
@@ -62,6 +122,7 @@ export default function SongTable({
               key={`${song.id}-${index}`}
               className={cn('song-row', active && 'is-current')}
               onClick={() => playSong(song, context || songs)}
+              onContextMenu={(event) => menu.open(song, event)}
             >
               {showIndex && (
                 <div className="song-index">
@@ -174,6 +235,7 @@ export default function SongTable({
         })}
       </div>
       {pickerSong && <PlaylistPicker songs={[pickerSong]} onClose={() => setPickerSong(null)} />}
+      <SongContextMenu state={menu.state} onClose={menu.close} />
     </>
   )
 }
@@ -191,20 +253,23 @@ export function SongGrid({ songs, context, emptyText = '暂无推荐' }: SongGri
   const toggleLike = useAppStore((state) => state.toggleLike)
   const navigate = useAppStore((state) => state.navigate)
   const liked = useMemo(() => new Set(likes.map((song) => song.id)), [likes])
+  const menu = useSongMenu()
 
   if (!songs.length) return <div className="empty-inline">{emptyText}</div>
 
   return (
-    <div className="song-grid">
-      {songs.map((song) => {
-        const isLiked = liked.has(song.id)
-        const active = currentId === song.id
-        return (
-          <div
-            key={song.id}
-            className={cn('song-grid-item', active && 'is-current')}
-            onDoubleClick={() => playSong(song, context || songs)}
-          >
+    <>
+      <div className="song-grid">
+        {songs.map((song) => {
+          const isLiked = liked.has(song.id)
+          const active = currentId === song.id
+          return (
+            <div
+              key={song.id}
+              className={cn('song-grid-item', active && 'is-current')}
+              onDoubleClick={() => playSong(song, context || songs)}
+              onContextMenu={(event) => menu.open(song, event)}
+            >
             <div className="song-grid-cover-wrap">
               <Cover
                 src={song.picUrl || song.album?.picUrl}
@@ -258,7 +323,9 @@ export function SongGrid({ songs, context, emptyText = '暂无推荐' }: SongGri
           </div>
         )
       })}
-    </div>
+      </div>
+      <SongContextMenu state={menu.state} onClose={menu.close} />
+    </>
   )
 }
 

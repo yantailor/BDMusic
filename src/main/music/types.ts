@@ -204,6 +204,22 @@ export interface TasteProfile {
   excludeIds: string[]
   likedIds: string[]
   recentIds: string[]
+  /** 当前正在播放的曲目：i2i 与电台都以它为出发点 */
+  currentId?: string
+  /** 当前播放队列里的曲目，推荐时整体排除 */
+  queueIds?: string[]
+  /** 当前播放位置，电台据此判断「又播完一首」 */
+  currentIndex?: number
+}
+
+/** 推荐结果附带的本机评估指标（歌手多样性 / 新颖度 / 共现命中 / 音频相似度） */
+export interface RecommendMetrics {
+  artistDiversity: number
+  novelty: number
+  cooccurrenceHit: number
+  audioSimilarityMedian: number
+  featureCoverage: number
+  coldStart: boolean
 }
 
 export interface RecommendResult {
@@ -211,6 +227,7 @@ export interface RecommendResult {
   reason: string
   seeds: string[]
   source: string
+  metrics?: RecommendMetrics
 }
 
 /** 本地磁盘缓存分类：音频 / 封面 / 歌词 */

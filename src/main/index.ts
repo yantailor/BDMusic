@@ -17,6 +17,8 @@ import * as lyric from './lyric-window'
 import { readLibrary, writeLibrary } from './music/store'
 import * as service from './music/service'
 import type { Song, TasteProfile } from './music/types'
+import { disposeRecommendEngine, initRecommendEngine } from './recommend/engine'
+import type { AudioFeaturePayload } from './recommend/types'
 import {
   setMediaDispatcher,
   syncShortcuts,
@@ -54,6 +56,36 @@ mediaCache.registerMediaScheme()
 let mainWindow: BrowserWindow | null = null
 /** 窗口内是否有输入框 / textarea / contenteditable 正在编辑（由渲染层回报） */
 let editableFocused = false
+
+/** 没有在播放时使用的默认窗口标题 */
+const DEFAULT_WINDOW_TITLE = 'BD Music'
+
+interface NowPlayingTitle {
+  name?: string
+  album?: string
+}
+
+interface PlaybackState {
+  isPlaying?: boolean
+  nowPlaying?: NowPlayingTitle | null
+}
+
+/**
+ * Windows 任务栏的悬停气泡和缩略图预览标题都直接读窗口标题，
+ * 所以播放中显示「专辑 · 歌名」，暂停 / 停止 / 没有歌曲时回到默认标题。
+ */
+function windowTitleFor(state: PlaybackState): string {
+  if (!state.isPlaying) return DEFAULT_WINDOW_TITLE
+  const name = state.nowPlaying?.name?.trim()
+  if (!name) return DEFAULT_WINDOW_TITLE
+  const album = state.nowPlaying?.album?.trim()
+  return album ? `${album} · ${name}` : name
+}
+
+function applyWindowTitle(title: string): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.setTitle(title)
+}
 
 /** 把音乐控制命令交给渲染层，与窗口内快捷键执行同一段播放逻辑 */
 function sendMediaCommand(command: MediaCommand): void {
@@ -246,6 +278,9 @@ function createWindow(): void {
       javascript: true
     }
   })
+
+  // 页面自带的 <title> 会在加载完成时覆盖窗口标题，标题统一由播放状态维护
+  mainWindow.on('page-title-updated', (event) => event.preventDefault())
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
@@ -449,6 +484,17 @@ function registerIpc(): void {
   ipcMain.handle('library:get', () => readLibrary())
   ipcMain.handle('library:save', (_event, data: unknown) => writeLibrary(data))
 
+  // 个性化推荐：行为事件只上报不阻塞，音频特征由渲染层解码计算后回传
+  ipcMain.on('recommend:events', (_event, events: unknown) => service.recordUserEvents(events))
+  ipcMain.handle('recommend:audio-features', (_event, payload: AudioFeaturePayload | null) =>
+    service.recordAudioFeatures(payload)
+  )
+  ipcMain.handle('recommend:audio-source', (_event, song: Song) => service.audioFeatureSample(song))
+  ipcMain.handle('recommend:backlog', (_event, limit: number) => service.pendingFeatureSongs(limit))
+  ipcMain.handle('recommend:stats', () => service.statsOfRecommend())
+  ipcMain.handle('recommend:reset', () => service.resetRecommend())
+  ipcMain.handle('recommend:clear-dislikes', () => service.clearRecommendDislikes())
+
   ipcMain.handle('background:get', () => readCustomBackground())
   ipcMain.handle('background:choose', () => chooseCustomBackground())
   ipcMain.handle('background:clear', () => clearCustomBackground())
@@ -479,11 +525,14 @@ function registerIpc(): void {
   ipcMain.on('input:focus', (_event, value: boolean) => {
     editableFocused = Boolean(value)
   })
-  // 渲染层播放状态变化：只用来刷新托盘菜单文案，播放状态仍以渲染层为准
-  ipcMain.on('playback:state', (_event, state: { isPlaying?: boolean }) => {
-    setTrayPlaying(Boolean(state?.isPlaying))
+  // 渲染层播放状态变化：刷新托盘菜单文案与任务栏缩略图按钮，并同步窗口标题
+  ipcMain.on('playback:state', (_event, state: PlaybackState) => {
+    const isPlaying = Boolean(state?.isPlaying)
+    setTrayPlaying(isPlaying)
     // 任务栏缩略图按钮的图标跟着播放状态换（播放中显示暂停图标）
-    setThumbarPlaying(Boolean(state?.isPlaying))
+    setThumbarPlaying(isPlaying)
+    // 悬停气泡与缩略图预览共用窗口标题
+    applyWindowTitle(windowTitleFor({ isPlaying, nowPlaying: state?.nowPlaying }))
   })
 
   // 桌面歌词：开关、样式、字号、主题都由主进程保存，歌词内容由主窗口渲染层推进来
@@ -622,6 +671,8 @@ if (!hasSingleInstanceLock) {
     configureEmbedPartitions()
     mediaCache.registerMediaProtocol()
     void mediaCache.ensureCacheReady()
+    // 推荐引擎启动即读入特征库 / 共现 / 画像 / 配置，后续只操作内存
+    void initRecommendEngine()
     registerIpc()
     setMediaDispatcher(dispatchGlobalCommand)
     // 托盘勾选状态、设置页开关都跟着歌词窗口状态走
@@ -657,7 +708,21 @@ app.on('window-all-closed', () => {
 
 // 退出前释放系统级热键、托盘图标与歌词浮窗，避免残留占用和幽灵窗口
 app.on('will-quit', () => {
+  // 恢复默认标题，退出后不在任务栏残留歌曲信息
+  applyWindowTitle(DEFAULT_WINDOW_TITLE)
   unregisterShortcuts()
   destroyTray()
   lyric.destroyLyricWindow()
+})
+
+// 退出前把推荐模块的内存状态（画像 / 共现 / 配置 / 行为日志）刷回文件
+let recommendFlushed = false
+app.on('before-quit', (event) => {
+  if (recommendFlushed) return
+  recommendFlushed = true
+  event.preventDefault()
+  // 兜底 2 秒：磁盘异常也不能卡住退出
+  void Promise.race([disposeRecommendEngine(), new Promise<void>((resolve) => setTimeout(resolve, 2000))]).finally(
+    () => app.quit()
+  )
 })

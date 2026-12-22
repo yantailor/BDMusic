@@ -1,6 +1,21 @@
 import { fnvHash } from '../../shared/hash'
 import { cached } from './cache'
 import { getCachedAudioUrl, readLyricCache, warmAudioCache, writeLyricCache } from '../media-cache'
+import {
+  clearDislikeRecords,
+  featureBacklog,
+  getAudioFeatureSample,
+  ingestAudioFeatures,
+  ingestUserEvents,
+  noteLyric,
+  notePlaylistTags,
+  noteTracks,
+  radio as recommendRadio,
+  recommend as recommendSongs,
+  recommendStats,
+  resetRecommendWeights
+} from '../recommend/engine'
+import type { AudioFeaturePayload, RecommendStats } from '../recommend/types'
 import { getMetingLyric } from './meting'
 import * as netease from './netease'
 import {
@@ -113,12 +128,6 @@ export function pickSeeds(profile?: TasteProfile | null): string[] {
   return pickDefaultSeeds(todayKey())
 }
 
-function discoverySeed(seeds: string[], page: number): string | null {
-  const pool = DEFAULT_SEEDS.filter((item) => !seeds.includes(item))
-  if (!pool.length) return null
-  return pool[(fnvHash(`${todayKey()}:${page}`) + page) % pool.length]
-}
-
 async function searchWithFallback(keyword: string, limit: number, offset: number): Promise<Song[]> {
   try {
     const songs = await netease.searchSongs(keyword, limit, offset)
@@ -192,6 +201,8 @@ export async function searchAll(keyword: string): Promise<SearchResult> {
       const artists = artistsPage.artists
       const albums = albumsPage.albums
       const playlists = playlistsPage.playlists
+      // 搜索结果是曲库目录与特征库的主要来源之一
+      noteTracks(songs, 'search')
 
       return {
         songs,
@@ -219,7 +230,10 @@ export async function searchSongsPage(
   if (!kw) return { songs: [], total: 0, hasMore: false }
   try {
     const page = await netease.searchSongsPage(kw, offset, limit)
-    if (page.songs.length) return page
+    if (page.songs.length) {
+      noteTracks(page.songs, 'search')
+      return page
+    }
     // 网易云翻页失败时尝试备用音源（仅首页兜底）
     if (offset > 0) return page
     const fallback = await vkeysSearch(kw, Math.min(limit, 30))
@@ -282,7 +296,9 @@ async function buildDaily(profile?: TasteProfile | null, batch = 0): Promise<Son
       }
       merged = uniqueSongs(merged).filter((song) => Boolean(song.name))
       if (!merged.length) merged = await searchWithFallback(pickDefaultSeeds(date)[0], 30, offset)
-      return seededShuffle(merged, `${date}:${batch}`).slice(0, 30)
+      const songs = seededShuffle(merged, `${date}:${batch}`).slice(0, 30)
+      noteTracks(songs, 'daily')
+      return songs
     },
     { allowStale: true }
   )
@@ -325,6 +341,7 @@ export async function getHome(profile?: TasteProfile | null, batch = 0): Promise
   const dailySongs = daily.status === 'fulfilled' ? daily.value : []
   const chartList = charts.status === 'fulfilled' ? charts.value : []
   const freshSongs = newSongs.status === 'fulfilled' ? batchWindow(newSongs.value, round, HOME_BATCH_SIZE) : []
+  noteTracks(freshSongs, 'home')
 
   let hero = playlists[0] || null
   if (!hero && dailySongs.length) {
@@ -349,64 +366,45 @@ export async function getHome(profile?: TasteProfile | null, batch = 0): Promise
   }
 }
 
-async function fetchRecommendPool(seeds: string[], page: number): Promise<Song[]> {
-  return cached(
-    `rec:${seeds.join('|')}:${page}`,
-    20 * MINUTE,
-    async () => {
-      const offsetBase = (page - 1) * 20
-      const lists = await Promise.allSettled(
-        seeds.map((seed, index) => searchWithFallback(seed, 30, (offsetBase + index * 7) % 90))
-      )
-      let merged = interleave(
-        lists.filter((item): item is PromiseFulfilledResult<Song[]> => item.status === 'fulfilled').map((item) => item.value)
-      )
-      const discovery = discoverySeed(seeds, page)
-      if (discovery) {
-        try {
-          merged = merged.concat(await searchWithFallback(discovery, 20, (page * 11) % 60))
-        } catch {
-          /* optional */
-        }
-      }
-      return uniqueSongs(merged).filter((song) => song.name)
-    },
-    { allowStale: true }
-  )
+export async function getRecommend(
+  profile: TasteProfile | null | undefined,
+  page = 1,
+  limit = 30
+): Promise<RecommendResult> {
+  return recommendSongs(profile, page, limit)
 }
 
-export async function getRecommend(profile: TasteProfile | null | undefined, page = 1, limit = 30): Promise<RecommendResult> {
-  const seeds = pickSeeds(profile)
-  const exclude = new Set(profile?.excludeIds || [])
-  let pool: Song[] = []
-  try {
-    pool = await fetchRecommendPool(seeds, page)
-  } catch {
-    pool = []
-  }
-  let filtered = pool.filter((song) => !exclude.has(song.id))
-  if (filtered.length < Math.min(limit, 12)) {
-    try {
-      const second = await fetchRecommendPool(seeds, page + 1)
-      filtered = uniqueSongs(filtered.concat(second.filter((song) => !exclude.has(song.id))))
-    } catch {
-      /* ignore */
-    }
-  }
-  if (!filtered.length) {
-    try {
-      const fallback = await searchWithFallback(seeds[0], 30, 0)
-      filtered = fallback.filter((song) => !exclude.has(song.id))
-    } catch {
-      filtered = []
-    }
-  }
-  return {
-    songs: filtered.slice(0, limit),
-    reason: seeds.length ? `因为你常听 ${seeds.slice(0, 2).join('、')}` : '根据你的听歌口味精选',
-    seeds,
-    source: 'netease'
-  }
+/** 渲染层上报的行为事件：只写内存并合并落盘，不阻塞 IPC */
+export function recordUserEvents(events: unknown): void {
+  ingestUserEvents(events)
+}
+
+/** 渲染层分析出的真实音频特征（Web Audio 解码计算结果） */
+export function recordAudioFeatures(payload: AudioFeaturePayload | null): void {
+  ingestAudioFeatures(payload)
+}
+
+/** 渲染层分析前先拿到本地缓存的音频字节；已分析过或没有缓存时返回 null */
+export function audioFeatureSample(song: Song): Promise<Uint8Array | null> {
+  return getAudioFeatureSample(song)
+}
+
+/** 空闲时补算历史曲目的音频特征 */
+export function pendingFeatureSongs(limit: number): Promise<Song[]> {
+  return featureBacklog(limit)
+}
+
+export function statsOfRecommend(): RecommendStats {
+  return recommendStats()
+}
+
+export function resetRecommend(): Promise<RecommendStats> {
+  return resetRecommendWeights()
+}
+
+/** 清除「不喜欢」记录，恢复这些曲目与歌手的正常推荐权重 */
+export function clearRecommendDislikes(): RecommendStats {
+  return clearDislikeRecords()
 }
 
 function sourceRank(source: string): number {
@@ -625,6 +623,8 @@ export async function getLyricForSong(song: Song): Promise<LyricPayload> {
     }
   }
   await writeLyricCache(song.id, JSON.stringify(payload))
+  // 歌词正文顺手转成特征库里的歌词向量，拿不到歌词时不做任何伪造
+  noteLyric(song.id, payload.raw)
   return payload
 }
 
@@ -634,7 +634,9 @@ export async function getArtistPage(id: string): Promise<ArtistPageData> {
     3600 * 1000,
     async () => {
       try {
-        return await netease.getArtistPage(id)
+        const page = await netease.getArtistPage(id)
+        noteTracks(page.songs, 'artist')
+        return page
       } catch {
         return { artist: null, songs: [], albums: [], available: false }
       }
@@ -648,7 +650,11 @@ export async function getArtistSongsPage(id: string, offset = 0, limit = 100): P
   return cached(
     `artist-songs:${id}:${offset}:${limit}`,
     30 * MINUTE,
-    () => netease.getArtistSongsPage(id, offset, limit),
+    async () => {
+      const page = await netease.getArtistSongsPage(id, offset, limit)
+      noteTracks(page.songs, 'artist')
+      return page
+    },
     { allowStale: true }
   )
 }
@@ -659,7 +665,9 @@ export async function getAlbumPage(id: string): Promise<AlbumPageData> {
     3600 * 1000,
     async () => {
       try {
-        return await netease.getAlbumPage(id)
+        const page = await netease.getAlbumPage(id)
+        noteTracks(page.songs, 'album')
+        return page
       } catch {
         return { album: null, songs: [], available: false }
       }
@@ -675,6 +683,9 @@ export async function getPlaylistPage(id: string): Promise<PlaylistDetail | null
     async () => {
       try {
         const detail = await netease.getPlaylistDetail(id)
+        noteTracks(detail.songs, 'playlist')
+        // 歌单自己声明的分类标签是本地唯一可信的流派信号
+        notePlaylistTags(detail.playlist.tags, detail.songs)
         return {
           ...detail.playlist,
           songs: detail.songs,
@@ -689,18 +700,8 @@ export async function getPlaylistPage(id: string): Promise<PlaylistDetail | null
 }
 
 export async function getRadio(profile: TasteProfile | null | undefined): Promise<RecommendResult> {
-  const page = (fnvHash(`${Date.now()}`) % 5) + 1
-  const first = await getRecommend(profile, page, 20)
-  if (first.songs.length >= 8) {
-    return { ...first, reason: '私人电台 · 越听越懂你' }
-  }
-  const second = await getRecommend(profile, page + 1, 20)
-  return {
-    songs: uniqueSongs(first.songs.concat(second.songs)).slice(0, 20),
-    reason: '私人电台 · 越听越懂你',
-    seeds: first.seeds,
-    source: first.source
-  }
+  // 电台是连续流式生成：每次只返回一小批，由播放器队列快播完时继续续播
+  return recommendRadio(profile)
 }
 
 export async function getDaily(profile?: TasteProfile | null, batch = 0): Promise<Song[]> {

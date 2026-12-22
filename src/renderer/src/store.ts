@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
+import { noteAddedToPlaylist, noteLike } from './recommend/events'
 import {
   SHORTCUT_DEFS,
   comboLabel,
@@ -429,6 +430,8 @@ export const useAppStore = create<AppState>()(
       const { likes } = get()
       const exists = likes.some((item) => item.id === song.id)
       set({ likes: exists ? likes.filter((item) => item.id !== song.id) : [song, ...likes].slice(0, 1000) })
+      // 只有「加喜欢」才进行为日志，取消喜欢不当作负反馈
+      noteLike(song, !exists)
     },
     createPlaylist: (name) => {
       const trimmed = name.trim()
@@ -460,6 +463,7 @@ export const useAppStore = create<AppState>()(
           item.id === id ? { ...item, songs: [...item.songs, ...added] } : item
         )
       })
+      noteAddedToPlaylist(added)
       get().showToast(`已添加 ${added.length} 首到「${target.name}」`)
     },
     removeFromPlaylist: (id, songId) =>
@@ -676,6 +680,10 @@ export function buildTasteProfile(state: AppState): TasteProfile {
     seeds,
     excludeIds,
     likedIds: state.likes.map((song) => song.id),
-    recentIds: state.history.slice(0, 40).map((song) => song.id)
+    recentIds: state.history.slice(0, 40).map((song) => song.id),
+    // 推荐 / 电台以当前播放曲目为出发点，同时整体排除当前队列避免自我重复
+    currentId: state.queue[state.currentIndex]?.id,
+    queueIds: state.queue.map((song) => song.id),
+    currentIndex: state.currentIndex
   }
 }
