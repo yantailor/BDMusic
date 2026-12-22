@@ -42,6 +42,10 @@ desktop.ini
 coverage/
 *.tsbuildinfo
 screenshots/
+# 验证产物（截图 / 抓包 / 一次性脚本）只在本机留，不入库
+.screenshots/
+.trae-artifacts/
+.verify-tmp/
 
 # 运行时数据 / 本地缓存（体积大，不入库）
 cache/
