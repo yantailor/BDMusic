@@ -16,8 +16,10 @@
  *
  * token 来源（按顺序取第一个有效值）：
  *   1. 环境变量 BDMUSIC_RELEASE_TOKEN
- *   2. %USERPROFILE%\.bdmusic\release-token（Windows 上等价于 ~/.bdmusic/release-token）
- *   3. %USERPROFILE%\.bdmusic\release-token.txt（Windows 默认隐藏扩展名，容易存成 .txt）
+ *   2. %USERPROFILE%\.bdmusic\bdm-token.txt（本机统一用这个，Windows 上等价于 ~/.bdmusic/bdm-token.txt）
+ *   3. %USERPROFILE%\.bdmusic\bdm-token（上面那个没后缀的同名文件）
+ *   4. %USERPROFILE%\.bdmusic\release-token（旧命名，兜底）
+ *   5. %USERPROFILE%\.bdmusic\release-token.txt（旧命名，兜底）
  * token 只在本机读取，不打印、不写回仓库、不进日志。
  *
  * 退出码：0 成功（或演练通过）；1 前置检查 / 凭据 / 网络 / API 失败。
@@ -106,7 +108,7 @@ const HELP = `用法：node .trae/skills/bdmusic-release/scripts/publish-release
   win  BD-Music-<version>-win-x64-Setup.exe / BD-Music-<version>-win-x64-portable.exe
   mac  BD-Music-<version>-mac-<arch>-Setup.dmg / BD-Music-<version>-mac-<arch>-portable.zip
 
-token 取值顺序：环境变量 BDMUSIC_RELEASE_TOKEN → %USERPROFILE%\\.bdmusic\\release-token → 同目录的 release-token.txt`
+token 取值顺序：环境变量 BDMUSIC_RELEASE_TOKEN → %USERPROFILE%\\.bdmusic\\bdm-token.txt → 同目录无后缀的 bdm-token → 旧命名 release-token(.txt)`
 
 function printTokenHelp(reason) {
   console.error(
@@ -122,7 +124,7 @@ function printTokenHelp(reason) {
       '',
       '存到本机（token 只留在本机文件里，不进仓库、不进代码）：',
       '  New-Item -ItemType Directory -Force "$env:USERPROFILE\\.bdmusic" | Out-Null',
-      '  Set-Content "$env:USERPROFILE\\.bdmusic\\release-token" -Value "<粘贴 token>" -NoNewline -Encoding ascii',
+      '  Set-Content "$env:USERPROFILE\\.bdmusic\\bdm-token.txt" -Value "<粘贴 token>" -NoNewline -Encoding ascii',
       '',
       '或者临时使用环境变量：$env:BDMUSIC_RELEASE_TOKEN = "<粘贴 token>"',
       '',
@@ -132,8 +134,14 @@ function printTokenHelp(reason) {
 }
 
 const TOKEN_DIR = join(process.env.USERPROFILE || homedir(), '.bdmusic')
-// Windows 默认隐藏扩展名，用户很可能存成 release-token.txt；两个都找，先无后缀
-const TOKEN_FILES = [join(TOKEN_DIR, 'release-token'), join(TOKEN_DIR, 'release-token.txt')]
+// 本机统一用 bdm-token.txt，排在最前；release-token 是旧命名，留作兜底。
+// Windows 默认隐藏扩展名，用户存的可能是无后缀版本，两种后缀都找。
+const TOKEN_FILES = [
+  join(TOKEN_DIR, 'bdm-token.txt'),
+  join(TOKEN_DIR, 'bdm-token'),
+  join(TOKEN_DIR, 'release-token'),
+  join(TOKEN_DIR, 'release-token.txt')
+]
 
 /** 返回 { token, source } 或 null；绝不打印 token 内容 */
 function readToken() {
@@ -153,8 +161,8 @@ function readToken() {
   const token = text.replace(/^\uFEFF/, '').trim()
   if (!token) return { invalid: `${tokenFile} 是空的` }
   if (/\s/.test(token)) return { invalid: `${tokenFile} 里只能放一行 token，不能有换行或空格` }
-  const source = tokenFile.endsWith('.txt')
-    ? `${tokenFile}（检测到文件名带 .txt，建议重命名成 release-token）`
+  const source = tokenFile.endsWith('release-token.txt')
+    ? `${tokenFile}（检测到旧命名带 .txt，建议改用 bdm-token.txt）`
     : tokenFile
   return { token, source }
 }

@@ -12,7 +12,7 @@ description: Run the BD Music release flow, from version bump and tag to local p
 3. **Release 攒批发布**：一个安装包约 70 MB，不要每个版本都往 release 仓库传。平时只做「提交 + 改版本 + tag + 本地打包」，等用户说「发吧」再一次性发。
 4. **用户说「发版」不等于同意发布到 release 仓库。** 只有看到明确的「发 / 可以发 / 发吧」才算发布授权；在此之前最多做到本地打包那一步，然后停下来复述「已就绪，等你确认发布」。
 5. **禁止 force push**，禁止改写远端历史。
-6. 没有发布凭据时**只告知、不重试**；token 只从本机 `%USERPROFILE%\.bdmusic\release-token`（或环境变量 `BDMUSIC_RELEASE_TOKEN`）读取，一律不进仓库、不进代码、不写进文档、不打印。
+6. 没有发布凭据时**只告知、不重试**；token 只从本机 `%USERPROFILE%\.bdmusic\bdm-token.txt`（旧命名 `release-token` / `release-token.txt` 只作兜底；或环境变量 `BDMUSIC_RELEASE_TOKEN`）读取，一律不进仓库、不进代码、不写进文档、不打印。
 7. **推送失败先按第 4 步排查，别急着让用户登录**。用户主动发来的账号密码一律不接收、不使用——GitHub 已禁用密码推送，且密码进入聊天即算泄露，提示用户立刻改密码。凭据文件也只交给脚本自读，agent 不 materialize 其内容。
 8. **两个仓库的凭据是两套**：推源码用系统凭据（Windows 凭据管理器），传安装包用 `~/.bdmusic` 里的发布 token。不要因为其中一个失败就去改另一个的权限。
 
@@ -222,7 +222,7 @@ mac 版（`npm run build:mac`）产物是 `BD-Music-<version>-mac-x64.dmg` / `BD
 脚本按顺序取 token，取到第一个有效值就用：
 
 1. 环境变量 `BDMUSIC_RELEASE_TOKEN`；
-2. 文件 `%USERPROFILE%\.bdmusic\release-token`（在 Windows 上就等于 `~/.bdmusic/release-token`）。
+2. 文件 `%USERPROFILE%\.bdmusic\bdm-token.txt`（本机统一用这个；同目录的 `bdm-token`、`release-token`、`release-token.txt` 只作兜底）。
 
 #### 1. token 生成
 
