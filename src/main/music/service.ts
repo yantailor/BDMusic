@@ -597,6 +597,20 @@ export async function checkSources(song: Song, force = false): Promise<SourceSta
   return list
 }
 
+/**
+ * 分享链接 / 分享码只带歌曲 id：按 id 取回完整曲目信息。
+ * vkeys 的 id 同样是网易云曲目 id，统一走网易云详情接口。
+ */
+export async function getSongById(id: string): Promise<Song | null> {
+  const safeId = String(id || '').trim()
+  if (!safeId) return null
+  try {
+    return await netease.getSongDetail(safeId)
+  } catch {
+    return null
+  }
+}
+
 export async function getLyricForSong(song: Song): Promise<LyricPayload> {
   const cachedLyric = await readLyricCache(song.id)
   if (cachedLyric) {

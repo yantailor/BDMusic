@@ -8,6 +8,8 @@ import TopBar from './components/TopBar'
 import NowPlaying from './components/NowPlaying'
 import LyricBridge from './components/LyricBridge'
 import { initPlayer, runMediaCommand } from './player'
+import { openSharedSong } from './actions'
+import { initThumbnailCover } from './thumbnail'
 import { SHORTCUT_DEFS, isCapturingShortcut, matchCombo } from './shortcuts'
 import { useAppStore } from './store'
 import HomePage from './pages/Home'
@@ -223,6 +225,23 @@ export default function App() {
     return window.bdMusic.onMediaCommand((command) => runMediaCommand(command))
   }, [])
 
+  // 分享链接：主进程通过 bdmusic:// 唤起后暂存目标，这里取走并播放
+  useEffect(() => {
+    if (typeof window.bdMusic?.takeShareTarget !== 'function') return
+    const consume = (): void => {
+      void window.bdMusic
+        .takeShareTarget()
+        .then((target) => {
+          if (target) void openSharedSong(target)
+        })
+        .catch(() => undefined)
+    }
+    const off = window.bdMusic.onShareAvailable(consume)
+    // 冷启动时链接可能比监听先到，挂好监听后再主动取一次
+    consume()
+    return off
+  }, [])
+
   // 播放状态与当前歌曲回报给主进程：托盘菜单文案、任务栏图标和窗口标题都跟着变
   useEffect(() => {
     if (typeof window.bdMusic?.setPlaybackState !== 'function') return
@@ -231,6 +250,9 @@ export default function App() {
       currentSong ? { name: currentSong.name, album: currentSong.album?.name } : null
     )
   }, [isPlaying, currentSong])
+
+  // 任务栏缩略图只裁剪当前歌曲封面：位置、尺寸、主题变化时持续同步
+  useEffect(() => initThumbnailCover(), [])
 
   // 输入焦点回报给主进程：焦点在输入框里时系统级热键自动让路，不打断打字
   useEffect(() => {

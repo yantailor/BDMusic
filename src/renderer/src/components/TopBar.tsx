@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Gem, Minus, Moon, Search, Square, Sun, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { tryPlayShareCode } from '../actions'
 import { useAppStore } from '../store'
 import { cn } from '../utils'
 import SourcePanel from './SourcePanel'
@@ -69,6 +70,11 @@ export default function TopBar() {
       inputRef.current?.focus()
       return
     }
+    // 分享码（直接输入或整段聊天记录粘贴）不走搜索，直接播放对应歌曲
+    if (tryPlayShareCode(value)) {
+      setKeyword('')
+      return
+    }
     navigate({ page: 'search', keyword: value })
   }
 
@@ -96,7 +102,7 @@ export default function TopBar() {
           <input
             ref={inputRef}
             value={keyword}
-            placeholder="搜索歌曲、歌手、专辑"
+            placeholder="搜索歌曲、歌手、专辑，或粘贴分享码"
             onChange={(event) => setKeyword(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter') submit()

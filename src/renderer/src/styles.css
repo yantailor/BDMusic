@@ -3884,6 +3884,13 @@ a {
   transform: none;
 }
 
+/* 播放条左侧的分享菜单：与分享按钮右缘对齐向上弹出，不越过窗口左边界 */
+.player-left .mode-menu {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
 .avatar-menu {
   left: 0;
   bottom: calc(100% + 8px);

@@ -2,6 +2,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Globe,
   Heart,
   ListMusic,
   Loader2,
@@ -9,6 +10,7 @@ import {
   Play,
   Repeat,
   Repeat1,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -19,6 +21,7 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
+import { copySongShareText, copySongWebLink } from '../actions'
 import { advance, dislikeSong, previous, seek, togglePlay } from '../player'
 import { useAppStore, type PlayMode } from '../store'
 import { cn, formatTime } from '../utils'
@@ -52,17 +55,23 @@ export default function PlayerBar() {
   const lastVolume = useRef(volume || 0.75)
   const [seekPreview, setSeekPreview] = useState<number | null>(null)
   const [modeOpen, setModeOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   const modeRef = useRef<HTMLDivElement | null>(null)
+  const shareRef = useRef<HTMLDivElement | null>(null)
   const currentMode = MODE_OPTIONS.find((option) => option.value === mode) ?? MODE_OPTIONS[0]
 
   // 下拉菜单：点空白处或按 Esc 关闭
   useEffect(() => {
-    if (!modeOpen) return
+    if (!modeOpen && !shareOpen) return
     const onPointerDown = (event: MouseEvent): void => {
       if (modeRef.current && !modeRef.current.contains(event.target as Node)) setModeOpen(false)
+      if (shareRef.current && !shareRef.current.contains(event.target as Node)) setShareOpen(false)
     }
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setModeOpen(false)
+      if (event.key === 'Escape') {
+        setModeOpen(false)
+        setShareOpen(false)
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -70,7 +79,7 @@ export default function PlayerBar() {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [modeOpen])
+  }, [modeOpen, shareOpen])
 
   const isLiked = Boolean(song && likes.some((item) => item.id === song.id))
   const total = duration || song?.duration || 0
@@ -97,6 +106,13 @@ export default function PlayerBar() {
     } else {
       setVolume(lastVolume.current || 0.75)
     }
+  }
+
+  const copyShare = (kind: 'text' | 'web'): void => {
+    if (!song) return
+    setShareOpen(false)
+    if (kind === 'text') void copySongShareText(song)
+    else void copySongWebLink(song)
   }
 
   const VolumeIcon = volume === 0 ? VolumeX : volume < 0.45 ? Volume1 : Volume2
@@ -178,6 +194,41 @@ export default function PlayerBar() {
         >
           <ThumbsDown size={17} />
         </button>
+        <div className="mode-select" ref={shareRef}>
+          <button
+            className={cn('icon-btn', shareOpen && 'is-on')}
+            disabled={!song}
+            onClick={() => setShareOpen((open) => !open)}
+            aria-haspopup="menu"
+            aria-expanded={shareOpen}
+            aria-label="分享歌曲"
+            title="分享歌曲"
+          >
+            <Share2 size={16} />
+          </button>
+          {shareOpen && song && (
+            <div className="mode-menu" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                className="mode-menu-item"
+                onClick={() => copyShare('text')}
+              >
+                <Share2 size={15} />
+                <span>复制分享文本</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="mode-menu-item"
+                onClick={() => copyShare('web')}
+              >
+                <Globe size={15} />
+                <span>复制网页链接</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="player-center">

@@ -33,6 +33,7 @@ import type {
   RecommendEvent,
   RecommendStats
 } from '../main/recommend/types'
+import type { ShareTarget } from '../shared/share'
 
 const api = {
   platform: process.platform,
@@ -75,6 +76,9 @@ const api = {
     ipcRenderer.invoke('music:artist-songs', id, offset, limit),
   getAlbum: (id: string): Promise<AlbumPageData> => ipcRenderer.invoke('music:album', id),
   getPlaylist: (id: string): Promise<PlaylistDetail | null> => ipcRenderer.invoke('music:playlist', id),
+  /** 分享链接 / 分享码按 id 取单曲详情 */
+  getSong: (id: string, source?: string): Promise<Song | null> =>
+    ipcRenderer.invoke('music:song', id, source),
   getLibrary: (): Promise<unknown> => ipcRenderer.invoke('library:get'),
   saveLibrary: (data: unknown): Promise<void> => ipcRenderer.invoke('library:save', data),
   getCustomBackground: (): Promise<string> => ipcRenderer.invoke('background:get'),
@@ -90,6 +94,15 @@ const api = {
   closeWindow: (): Promise<void> => ipcRenderer.invoke('window:close'),
   isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('app:open-external', url),
+  /** 分享链接 / 分享码走系统剪贴板，避免依赖渲染层的安全上下文权限 */
+  copyText: (text: string): Promise<void> => ipcRenderer.invoke('clipboard:write', text),
+  /** 取走主进程暂存的分享目标（冷启动时链接比渲染层先到） */
+  takeShareTarget: (): Promise<ShareTarget | null> => ipcRenderer.invoke('share:take'),
+  onShareAvailable: (callback: () => void): (() => void) => {
+    const listener = (): void => callback()
+    ipcRenderer.on('share:available', listener)
+    return () => ipcRenderer.removeListener('share:available', listener)
+  },
   getVersion: (): Promise<string> => ipcRenderer.invoke('app:version'),
   checkUpdate: (): Promise<UpdateCheckResult> => ipcRenderer.invoke('update:check'),
   sendFeedback: (content: string): Promise<FeedbackResult> => ipcRenderer.invoke('feedback:send', content),
@@ -97,6 +110,9 @@ const api = {
     ipcRenderer.invoke('shortcuts:sync', map),
   setPlaybackState: (isPlaying: boolean, nowPlaying?: { name?: string; album?: string } | null): void =>
     ipcRenderer.send('playback:state', { isPlaying, nowPlaying }),
+  /** 任务栏缩略图裁剪：渲染层上报封面元素的窗口内 DIP 矩形，null 恢复整窗 */
+  setThumbnailClip: (rect: { x: number; y: number; width: number; height: number } | null): void =>
+    ipcRenderer.send('window:thumbnail-clip', rect),
   setEditableFocus: (value: boolean): void => ipcRenderer.send('input:focus', value),
   getLyricState: (): Promise<LyricWindowState> => ipcRenderer.invoke('lyric:get-state'),
   setLyricVisible: (value: boolean): Promise<void> => ipcRenderer.invoke('lyric:set-visible', value),

@@ -47,7 +47,15 @@ export function UpdateDialog({
           当前版本 v{info.currentVersion}，可以更新到 v{info.version}
         </p>
         <pre className="update-notes">{info.notes.trim() || '该版本没有附带更新说明。'}</pre>
-        {info.portable && <p className="update-tip">绿色版：下载后替换当前的 exe 即可，收藏与缓存目录会跟随新文件继续使用。</p>}
+        {!info.assetMatched && (
+          <p className="update-tip">
+            没有找到适用于 {info.platformLabel}（{info.arch}）的安装包，点击下方按钮会打开 Release
+            页面，请按平台和架构手动选择下载。
+          </p>
+        )}
+        {info.portable && info.assetMatched && (
+          <p className="update-tip">绿色版：下载后替换当前的 exe 即可，收藏与缓存目录会跟随新文件继续使用。</p>
+        )}
         <div className="update-actions">
           {allowSkip && (
             <button
@@ -67,7 +75,7 @@ export function UpdateDialog({
             }}
           >
             <Download size={14} />
-            下载更新
+            {info.assetMatched ? '下载更新' : '前往下载页'}
           </button>
         </div>
       </div>

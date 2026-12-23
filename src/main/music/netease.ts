@@ -513,6 +513,18 @@ export async function getNewSongs(limit = 12): Promise<Song[]> {
   return enrichSongCovers(songs)
 }
 
+/** 单曲详情：分享链接 / 分享码里只有歌曲 id，需要补回标题、歌手、专辑与封面 */
+export async function getSongDetail(id: string): Promise<Song | null> {
+  const ids = encodeURIComponent(JSON.stringify([id]))
+  const data = await request<any>(`${BASE}/api/song/detail?ids=${ids}`, {
+    headers: NET_EASE_HEADERS,
+    timeout: 12000,
+    retries: 1
+  })
+  const raw = Array.isArray(data?.songs) ? data.songs[0] : null
+  return raw ? mapSong(raw) : null
+}
+
 export async function getLyric(id: string): Promise<LyricPayload> {
   const data = await request<any>(`${BASE}/api/song/lyric?id=${encodeURIComponent(id)}&lv=-1&kv=-1&tv=-1`, {
     headers: NET_EASE_HEADERS,

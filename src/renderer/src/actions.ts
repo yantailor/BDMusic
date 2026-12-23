@@ -1,6 +1,61 @@
 import { useAppStore } from './store'
-import { playSongs } from './player'
+import { playSong, playSongs } from './player'
 import type { Song } from './types'
+import {
+  buildShareCode,
+  buildShareText,
+  buildWebLink,
+  parseShareCode,
+  type ShareTarget
+} from '../../shared/share'
+
+/** 分享入口统一文案：歌名 - 歌手、分享码、分享落地页链接 */
+export async function copySongShareText(song: Song): Promise<void> {
+  const store = useAppStore.getState()
+  try {
+    await window.bdMusic.copyText(buildShareText(song))
+    const code = buildShareCode(song)
+    store.showToast(code ? `已复制分享文本 · 分享码 ${code}` : '已复制分享文本')
+  } catch {
+    store.showToast('复制失败，请检查系统剪贴板')
+  }
+}
+
+/** 网页兜底：对方没装 BD Music 时也能在浏览器里打开 */
+export async function copySongWebLink(song: Song): Promise<void> {
+  const store = useAppStore.getState()
+  try {
+    await window.bdMusic.copyText(buildWebLink(song))
+    store.showToast('已复制网页链接，没装 BD Music 也能打开')
+  } catch {
+    store.showToast('复制失败，请检查系统剪贴板')
+  }
+}
+
+/** 分享链接 / 分享码的统一播放入口：按 id 取回曲目详情后加入队列播放 */
+export async function openSharedSong(target: ShareTarget): Promise<void> {
+  const store = useAppStore.getState()
+  store.showToast('正在打开分享的歌曲…')
+  try {
+    const song = await window.bdMusic.getSong(target.id, target.source)
+    if (!song) {
+      store.showToast('分享的歌曲暂时无法打开，请稍后再试')
+      return
+    }
+    playSong(song)
+    store.showToast(`正在播放分享的歌曲：${song.name}`)
+  } catch {
+    store.showToast('分享的歌曲解析失败，请检查网络')
+  }
+}
+
+/** 搜索框：输入 / 粘贴里能认出分享码就直接播放，返回是否已按分享码处理 */
+export function tryPlayShareCode(text: string): boolean {
+  const target = parseShareCode(text)
+  if (!target) return false
+  void openSharedSong(target)
+  return true
+}
 
 export async function playPlaylistById(id: string, fallback?: Song[]): Promise<void> {
   const store = useAppStore.getState()

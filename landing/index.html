@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>BD Music · 好友分享的歌曲</title>
+    <meta name="theme-color" content="#060e24" />
+    <meta name="description" content="用 BD Music 打开好友分享的歌曲，或下载桌面客户端。" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%234b8dff'/%3E%3Cpath d='M40 18v21a7 7 0 1 1-5-6.7V23l-12 3v15a7 7 0 1 1-5-6.7V22l22-4z' fill='%23fff'/%3E%3C/svg%3E"
+    />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+      }
+
+      body {
+        font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI", system-ui,
+          -apple-system, sans-serif;
+        color: #eef4ff;
+        background: radial-gradient(120% 90% at 50% 0%, #1c376d 0%, #0e1e46 45%, #070f26 100%);
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      /* 封面模糊放大做底，没有封面时退回 body 的渐变 */
+      .backdrop {
+        position: fixed;
+        inset: -16%;
+        z-index: -2;
+        background-image: none;
+        background-size: cover;
+        background-position: center;
+        filter: blur(48px) saturate(170%) brightness(1.02);
+        transform: scale(1.04);
+        opacity: 0.95;
+      }
+
+      .backdrop::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(115% 80% at 50% -6%, rgba(6, 14, 36, 0.04), rgba(5, 11, 28, 0.5) 78%),
+          linear-gradient(180deg, rgba(5, 11, 28, 0.02), rgba(5, 11, 28, 0.42));
+      }
+
+      .page {
+        position: relative;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        padding: 44px 20px;
+      }
+
+      /* 叠一层环境光，让玻璃有层次 */
+      .page::before {
+        content: "";
+        position: fixed;
+        inset: 0;
+        z-index: -1;
+        background:
+          radial-gradient(58% 38% at 50% 0%, rgba(122, 171, 255, 0.22), transparent 70%),
+          radial-gradient(46% 40% at 88% 92%, rgba(122, 171, 255, 0.14), transparent 72%);
+        pointer-events: none;
+      }
+
+      .card {
+        position: relative;
+        width: 100%;
+        max-width: 440px;
+        padding: 26px 26px 22px;
+        border-radius: 22px;
+        /* 暗蓝调玻璃：透出背景色，同时压住底色保证文字对比度 */
+        background: linear-gradient(
+          158deg,
+          rgba(20, 36, 72, 0.44) 0%,
+          rgba(13, 25, 55, 0.3) 45%,
+          rgba(18, 32, 66, 0.4) 100%
+        );
+        backdrop-filter: blur(38px) saturate(200%) brightness(1.08);
+        -webkit-backdrop-filter: blur(38px) saturate(200%) brightness(1.08);
+        box-shadow:
+          0 34px 80px rgba(0, 4, 16, 0.46),
+          inset 0 1px 0 rgba(255, 255, 255, 0.2),
+          inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+      }
+
+      /* 渐变描边：内容区挖空，只留 1px 边框 */
+      .card::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        padding: 1px;
+        background: linear-gradient(
+          150deg,
+          rgba(255, 255, 255, 0.5),
+          rgba(255, 255, 255, 0.06) 35%,
+          rgba(122, 171, 255, 0.26) 68%,
+          rgba(255, 255, 255, 0.42)
+        );
+        -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        -webkit-mask-composite: xor;
+        mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+        mask-composite: exclude;
+        pointer-events: none;
+      }
+
+      /* 顶边高光 */
+      .card::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 18%;
+        right: 18%;
+        height: 1px;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.62), transparent);
+        pointer-events: none;
+      }
+
+      .cover-wrap {
+        display: flex;
+        justify-content: center;
+        margin-bottom: 20px;
+      }
+
+      .cover {
+        width: 208px;
+        height: 208px;
+        border-radius: 18px;
+        object-fit: cover;
+        background: rgba(255, 255, 255, 0.06);
+        box-shadow:
+          0 26px 56px rgba(0, 4, 16, 0.58),
+          0 0 0 1px rgba(255, 255, 255, 0.18),
+          inset 0 1px 0 rgba(255, 255, 255, 0.24);
+      }
+
+      .eyebrow {
+        margin: 0 0 8px;
+        text-align: center;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        color: rgba(212, 229, 255, 0.7);
+        text-shadow: 0 1px 2px rgba(3, 10, 28, 0.45);
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        text-align: center;
+        font-size: 24px;
+        line-height: 1.3;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        text-shadow:
+          0 1px 3px rgba(3, 10, 28, 0.55),
+          0 10px 30px rgba(0, 6, 24, 0.4);
+        overflow-wrap: anywhere;
+      }
+
+      .artist {
+        margin: 0 0 22px;
+        text-align: center;
+        font-size: 19px;
+        line-height: 1.5;
+        letter-spacing: 0.01em;
+        color: rgba(235, 242, 255, 0.88);
+        text-shadow: 0 1px 2px rgba(3, 10, 28, 0.5);
+        overflow-wrap: anywhere;
+      }
+
+      .btn {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 48px;
+        padding: 0 18px;
+        border: 0;
+        border-radius: 14px;
+        font-family: inherit;
+        font-size: 15.5px;
+        font-weight: 600;
+        white-space: nowrap;
+        text-decoration: none;
+        cursor: pointer;
+        overflow: hidden;
+        transition: transform 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+      }
+
+      .btn:active {
+        transform: translateY(1px);
+      }
+
+      .btn-primary {
+        display: flex;
+        width: 100%;
+        color: #fff;
+        background: linear-gradient(180deg, #7db2ff 0%, #4a86f0 42%, #2f66d6 100%);
+        box-shadow:
+          0 18px 34px rgba(38, 96, 210, 0.42),
+          inset 0 1px 0 rgba(255, 255, 255, 0.55),
+          inset 0 -2px 6px rgba(10, 30, 90, 0.35);
+      }
+
+      /* 上半部分镜面光泽 */
+      .btn-primary::before {
+        content: "";
+        position: absolute;
+        top: 1px;
+        left: 1px;
+        right: 1px;
+        height: 48%;
+        border-radius: 13px 13px 60% 60% / 13px 13px 26px 26px;
+        background: linear-gradient(
+          180deg,
+          rgba(255, 255, 255, 0.45),
+          rgba(255, 255, 255, 0.05) 70%,
+          rgba(255, 255, 255, 0)
+        );
+        pointer-events: none;
+      }
+
+      /* 划过的一道高光 */
+      .btn-primary::after {
+        content: "";
+        position: absolute;
+        top: -60%;
+        left: -35%;
+        width: 35%;
+        height: 220%;
+        background: linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0),
+          rgba(255, 255, 255, 0.3),
+          rgba(255, 255, 255, 0)
+        );
+        transform: rotate(16deg);
+        transition: left 0.55s ease;
+        pointer-events: none;
+      }
+
+      .btn-primary:hover {
+        background: linear-gradient(180deg, #8ebcff 0%, #568ff5 42%, #3670e2 100%);
+      }
+
+      .btn-primary:hover::after {
+        left: 115%;
+      }
+
+      .btn-ghost {
+        height: 38px;
+        padding: 0 16px;
+        font-size: 13px;
+        color: #e8f1ff;
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.06));
+        border: 1px solid rgba(255, 255, 255, 0.26);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.38),
+          0 8px 18px rgba(0, 4, 16, 0.22);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+      }
+
+      .btn-ghost:hover {
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0.1));
+      }
+
+      .btn-secondary {
+        height: 40px;
+        flex: none;
+        font-size: 13px;
+        color: #e8f1ff;
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.05));
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.32),
+          0 10px 22px rgba(0, 4, 16, 0.22);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+      }
+
+      .btn-secondary:hover {
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.09));
+      }
+
+      .hint {
+        margin: 12px 0 0;
+        font-size: 12.5px;
+        line-height: 1.6;
+        color: rgba(255, 214, 153, 0.92);
+      }
+
+      .code-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 18px;
+        padding: 13px 15px;
+        border-radius: 14px;
+        background: linear-gradient(160deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03));
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.2),
+          inset 0 -1px 0 rgba(255, 255, 255, 0.03);
+      }
+
+      .code-copy {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .code-label {
+        display: block;
+        font-size: 12px;
+        color: rgba(226, 238, 255, 0.62);
+      }
+
+      .code {
+        display: block;
+        margin-top: 3px;
+        font-family: Consolas, "SFMono-Regular", Menlo, monospace;
+        font-size: 16px;
+        letter-spacing: 0.08em;
+        color: #f6faff;
+        text-shadow: 0 1px 2px rgba(3, 10, 28, 0.45);
+      }
+
+      .divider {
+        height: 1px;
+        margin: 22px 0 18px;
+        border: 0;
+        background: linear-gradient(
+          90deg,
+          rgba(255, 255, 255, 0),
+          rgba(255, 255, 255, 0.18),
+          rgba(255, 255, 255, 0)
+        );
+      }
+
+      .download {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      .download-copy {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .download-title {
+        margin: 0 0 4px;
+        font-size: 14px;
+        font-weight: 600;
+        color: #f4f8ff;
+      }
+
+      .download-desc {
+        margin: 0;
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: rgba(228, 240, 255, 0.68);
+      }
+
+      .footer {
+        margin: 0;
+        max-width: 440px;
+        font-size: 12px;
+        line-height: 1.6;
+        text-align: center;
+        color: rgba(230, 240, 255, 0.56);
+        text-shadow: 0 1px 2px rgba(3, 10, 28, 0.45);
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      @media (max-width: 480px) {
+        .card {
+          padding: 22px 18px 18px;
+          border-radius: 20px;
+        }
+
+        .cover {
+          width: 184px;
+          height: 184px;
+        }
+
+        h1 {
+          font-size: 21px;
+        }
+
+        .artist {
+          font-size: 17.5px;
+        }
+
+        .download {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+
+    <main class="page">
+      <section class="card">
+        <div class="cover-wrap">
+          <img class="cover" id="cover" alt="专辑封面" referrerpolicy="no-referrer" decoding="async" />
+        </div>
+
+        <p class="eyebrow">BD Music · 好友分享的歌曲</p>
+        <h1 id="title">未知歌曲</h1>
+        <p class="artist" id="artist"></p>
+
+        <a class="btn btn-primary" id="openBtn" href="#">在 BD Music 中打开</a>
+        <p class="hint" id="openHint" hidden>
+          没有反应？可能还没有安装 BD Music，或者浏览器拦下了唤起请求。先下载安装，再点一次试试。
+        </p>
+
+        <div class="code-row" id="codeRow" hidden>
+          <div class="code-copy">
+            <span class="code-label">分享码（也可以在客户端搜索框里粘贴）</span>
+            <code class="code" id="code">BD-XXXXXX</code>
+          </div>
+          <button class="btn btn-ghost" id="copyBtn" type="button">复制</button>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="download">
+          <div class="download-copy">
+            <p class="download-title">还没装 BD Music？</p>
+            <p class="download-desc">Windows / macOS 客户端，免费下载。</p>
+          </div>
+          <a
+            class="btn btn-secondary"
+            id="downloadBtn"
+            href="https://github.com/yantailor/BDMusic-releases/releases/latest"
+            rel="noopener"
+            >去下载</a
+          >
+        </div>
+      </section>
+
+      <p class="footer">链接由好友通过 BD Music 分享 · 歌曲只在本地播放，不上传任何东西</p>
+    </main>
+
+    <noscript>
+      <p style="text-align: center; color: #a9c8ff">
+        这个页面需要 JavaScript 才能唤起 BD Music，请允许脚本后刷新。
+      </p>
+    </noscript>
+
+    <script>
+      ;(function () {
+        // 与客户端 src/shared/share.ts 保持同一套编码规则
+        var SOURCE_CODES = { netease: '0', vkeys: '1' }
+        // 封面缺失或加载失败时的占位图：内联 SVG，不依赖任何外部资源
+        var PLACEHOLDER =
+          'data:image/svg+xml;charset=utf-8,' +
+          encodeURIComponent(
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 300'>" +
+              "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>" +
+              "<stop offset='0' stop-color='#1e3d7b'/><stop offset='1' stop-color='#0a1738'/>" +
+              '</linearGradient></defs>' +
+              "<rect width='300' height='300' fill='url(#g)'/>" +
+              "<path d='M196 96v92a26 26 0 1 1-16-24V118l-56 13v68a26 26 0 1 1-16-24v-79l88-20z' fill='#4b8dff' opacity='0.5'/>" +
+              '</svg>'
+          )
+
+        var params = new URLSearchParams(window.location.search)
+        var id = (params.get('id') || '').trim()
+        var name = (params.get('name') || '').trim()
+        var artist = (params.get('artist') || '').trim()
+        var cover = (params.get('cover') || '').trim()
+        var requested = params.get('source') || ''
+        var source = SOURCE_CODES[requested] ? requested : 'netease'
+
+        var backdropEl = document.getElementById('backdrop')
+        var coverEl = document.getElementById('cover')
+        var titleEl = document.getElementById('title')
+        var artistEl = document.getElementById('artist')
+        var openBtn = document.getElementById('openBtn')
+        var openHint = document.getElementById('openHint')
+        var codeRow = document.getElementById('codeRow')
+        var codeEl = document.getElementById('code')
+        var copyBtn = document.getElementById('copyBtn')
+
+        // 校验字符：把载荷压成一位 base36，与客户端 buildShareCode 一致
+        function checksumOf(payload) {
+          var sum = 0
+          for (var i = 0; i < payload.length; i += 1) {
+            sum = (sum * 31 + payload.charCodeAt(i)) % 1296
+          }
+          return Math.floor(sum % 36).toString(36)
+        }
+
+        // 分享码只对数字 id 有意义（非数字 id 的曲目客户端也不发码）
+        function buildShareCode(rawId, src) {
+          var numeric = Number(rawId)
+          if (!Number.isInteger(numeric) || numeric <= 0) return null
+          var payload = SOURCE_CODES[src] + numeric.toString(36)
+          return 'BD-' + payload + checksumOf(payload)
+        }
+
+        function copyText(text) {
+          if (navigator.clipboard && window.isSecureContext) {
+            return navigator.clipboard.writeText(text)
+          }
+          return new Promise(function (resolve, reject) {
+            var area = document.createElement('textarea')
+            area.value = text
+            area.setAttribute('readonly', '')
+            area.style.position = 'fixed'
+            area.style.top = '-1000px'
+            area.style.opacity = '0'
+            document.body.appendChild(area)
+            area.select()
+            var ok = false
+            try {
+              ok = document.execCommand('copy')
+            } catch (error) {
+              ok = false
+            }
+            document.body.removeChild(area)
+            ok ? resolve() : reject(new Error('copy failed'))
+          })
+        }
+
+        // 只认 http(s) 封面地址，http 统一升到 https；加载失败换成占位图
+        function isValidCover(src) {
+          return /^https?:\/\//i.test(src)
+        }
+
+        var usingPlaceholder = false
+        coverEl.addEventListener('error', function () {
+          if (usingPlaceholder) return
+          usingPlaceholder = true
+          coverEl.src = PLACEHOLDER
+        })
+
+        if (isValidCover(cover)) {
+          var coverSrc = cover.replace(/^http:\/\//i, 'https://').replace(/["'()\\]/g, '')
+          coverEl.src = coverSrc
+          // 同一张封面模糊放大做页面底层
+          backdropEl.style.backgroundImage = 'url("' + coverSrc + '")'
+        } else {
+          usingPlaceholder = true
+          coverEl.src = PLACEHOLDER
+        }
+
+        if (!id) {
+          titleEl.textContent = '这个分享链接不完整'
+          artistEl.textContent = '链接里没有歌曲信息，请让好友重新分享一次；也可以先下载 BD Music 自己找歌。'
+          openBtn.hidden = true
+          codeRow.hidden = true
+          document.title = 'BD Music · 分享链接不完整'
+          return
+        }
+
+        titleEl.textContent = name || '未知歌曲'
+        if (artist) artistEl.textContent = artist
+        else artistEl.hidden = true
+        document.title = (name ? (artist ? name + ' - ' + artist : name) : '好友分享的歌曲') + ' · BD Music'
+
+        var deepLink = 'bdmusic://song/' + encodeURIComponent(id) + '?source=' + source
+        openBtn.setAttribute('href', deepLink)
+
+        var shareCode = buildShareCode(id, source)
+        if (shareCode) {
+          codeEl.textContent = shareCode
+          codeRow.hidden = false
+        }
+
+        // 浏览器拉起自定义协议失败时不会报错，点完给一句兜底提示，不让用户卡在空白等待里
+        openBtn.addEventListener('click', function () {
+          window.setTimeout(function () {
+            openHint.hidden = false
+          }, 1600)
+        })
+
+        copyBtn.addEventListener('click', function () {
+          if (!shareCode) return
+          copyText(shareCode).then(
+            function () {
+              copyBtn.textContent = '已复制'
+              window.setTimeout(function () {
+                copyBtn.textContent = '复制'
+              }, 1500)
+            },
+            function () {
+              copyBtn.textContent = '复制失败'
+              window.setTimeout(function () {
+                copyBtn.textContent = '复制'
+              }, 1500)
+            }
+          )
+        })
+      })()
+    </script>
+  </body>
+</html>

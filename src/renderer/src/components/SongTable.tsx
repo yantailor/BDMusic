@@ -1,5 +1,6 @@
-import { Heart, ListPlus, Play, ThumbsDown, Trash2 } from 'lucide-react'
+import { Globe, Heart, ListPlus, Play, Share2, ThumbsDown, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { copySongShareText, copySongWebLink } from '../actions'
 import { dislikeSong, playSong } from '../player'
 import { useAppStore } from '../store'
 import type { Song } from '../types'
@@ -13,7 +14,7 @@ interface SongMenuState {
   y: number
 }
 
-/** 歌曲右键菜单：目前只放「不喜欢」，点了立刻记录负向事件并跳过 */
+/** 歌曲右键菜单：分享（分享码 + 分享页链接）与「不喜欢」 */
 function SongContextMenu({ state, onClose }: { state: SongMenuState | null; onClose: () => void }) {
   useEffect(() => {
     if (!state) return
@@ -33,6 +34,26 @@ function SongContextMenu({ state, onClose }: { state: SongMenuState | null; onCl
   if (!state) return null
   return (
     <div className="song-menu" style={{ left: state.x, top: state.y }} onClick={(event) => event.stopPropagation()}>
+      <button
+        className="song-menu-item"
+        onClick={() => {
+          void copySongShareText(state.song)
+          onClose()
+        }}
+      >
+        <Share2 size={14} />
+        复制分享文本
+      </button>
+      <button
+        className="song-menu-item"
+        onClick={() => {
+          void copySongWebLink(state.song)
+          onClose()
+        }}
+      >
+        <Globe size={14} />
+        复制网页链接
+      </button>
       <button
         className="song-menu-item danger"
         onClick={() => {
@@ -60,7 +81,7 @@ function useSongMenu(): {
       song,
       // 贴边时向内收，菜单不会被窗口裁掉
       x: Math.min(event.clientX, Math.max(8, window.innerWidth - 168)),
-      y: Math.min(event.clientY, Math.max(8, window.innerHeight - 92))
+      y: Math.min(event.clientY, Math.max(8, window.innerHeight - 150))
     })
   }
   return { state, open, close: () => setState(null) }

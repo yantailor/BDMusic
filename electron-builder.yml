@@ -4,6 +4,13 @@ copyright: Copyright © 2026 BD Music
 # 项目没有接入 electron-updater：显式置空 publish，避免打出 latest.yml / latest-mac.yml
 # 这类当前无用的更新元数据（否则会从 git remote 推断出 GitHub 发布配置并自动生成）
 publish: null
+# bdmusic:// 分享协议：macOS 写进 Info.plist，系统据此把链接通过 open-url 投递；
+# Windows 的注册表关联由主进程启动时调用 setAsDefaultProtocolClient 完成
+# （安装版按安装目录、绿色版按 PORTABLE_EXECUTABLE_FILE 自动补注册）
+protocols:
+  - name: BD Music
+    schemes:
+      - bdmusic
 directories:
   output: release
   buildResources: build

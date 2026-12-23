@@ -22,6 +22,12 @@ export interface UpdateInfo {
   downloadUrl: string
   /** 绿色版：需要提示替换当前 exe */
   portable: boolean
+  /** 是否找到了当前平台 / 架构可用的安装包；false 表示只能去 Release 页面手动挑 */
+  assetMatched: boolean
+  /** 当前平台显示名，如 Windows / macOS，用于回退文案 */
+  platformLabel: string
+  /** 当前架构显示名，如 x64 / arm64，用于回退文案 */
+  arch: string
 }
 
 /** 显式区分「有更新 / 已是最新 / 检查失败」，手动检查时失败不能被当成最新版 */
@@ -97,17 +103,86 @@ function isPortableRun(): boolean {
   return Boolean(process.env.PORTABLE_EXECUTABLE_DIR)
 }
 
+/** 只看平台无关的三种架构；其余（如 32 位 arm）一律当成匹配不上，宁可回退也不装错包 */
+type ArchKind = 'arm64' | 'x64' | 'ia32' | 'unknown'
+
+function archKindOf(arch: string): ArchKind {
+  if (arch === 'arm64' || arch === 'arm') return 'arm64'
+  if (arch === 'x64') return 'x64'
+  if (arch === 'ia32') return 'ia32'
+  return 'unknown'
+}
+
+/** 从附件名里识别架构标记；没写架构的视为通用包 */
+function detectAssetArch(name: string): ArchKind | 'neutral' {
+  const text = name.toLowerCase()
+  if (/(^|[^a-z0-9])(arm64|aarch64)([^a-z0-9]|$)/.test(text)) return 'arm64'
+  if (/(^|[^a-z0-9])(x64|x86_64|amd64)([^a-z0-9]|$)/.test(text)) return 'x64'
+  if (/(^|[^a-z0-9])(ia32|i386|i686)([^a-z0-9]|$)/.test(text)) return 'ia32'
+  return 'neutral'
+}
+
+/** 0 = 架构精确匹配，1 = 通用包，-1 = 其他架构（不能用） */
+function assetScore(name: string, arch: ArchKind): number {
+  const assetArch = detectAssetArch(name)
+  if (assetArch === 'neutral') return 1
+  return assetArch === arch ? 0 : -1
+}
+
+/** 在满足条件的附件里挑架构最合适的：优先精确架构，其次不带架构标记的通用包 */
+function pickAsset(
+  assets: LatestRelease['assets'],
+  match: (name: string) => boolean,
+  arch: ArchKind
+): string | null {
+  const candidates = assets
+    .map((asset) => ({ asset, score: assetScore(asset.name, arch) }))
+    .filter((item) => item.score >= 0 && match(item.asset.name))
+    .sort((left, right) => left.score - right.score)
+  return candidates[0]?.asset.url || null
+}
+
+function platformLabelOf(platform: NodeJS.Platform): string {
+  if (platform === 'win32') return 'Windows'
+  if (platform === 'darwin') return 'macOS'
+  if (platform === 'linux') return 'Linux'
+  return platform
+}
+
+function archLabelOf(arch: string): string {
+  return arch === 'ia32' ? 'x86' : arch
+}
+
 /**
- * 挑安装包：优先 Setup 安装包，其次 portable exe（含未明确命名的 exe），
- * 都没有时退回 Release 页面，至少让用户能自己下载。
+ * 按运行平台和架构挑安装包：
+ * Windows 优先 Setup.exe、其次 portable（再退化到任意 exe）；macOS 优先 dmg、其次带 mac 标记的 zip。
+ * 找不到当前平台 / 架构能用的附件时不硬塞其它平台的包，统一回退到 Release 页面。
  */
-function pickDownloadUrl(release: LatestRelease): string {
-  const exeAssets = release.assets.filter((asset) => /\.exe$/i.test(asset.name))
-  const setup = exeAssets.find((asset) => /setup/i.test(asset.name))
-  if (setup) return setup.url
-  const portable = exeAssets.find((asset) => /portable/i.test(asset.name))
-  if (portable) return portable.url
-  return exeAssets[0]?.url || release.htmlUrl || RELEASE_PAGE
+function pickDownloadUrl(
+  release: LatestRelease,
+  platform: NodeJS.Platform,
+  arch: ArchKind
+): { url: string; matched: boolean } {
+  if (platform === 'win32') {
+    const isExe = (name: string): boolean => /\.exe$/i.test(name)
+    const setup = pickAsset(release.assets, (name) => isExe(name) && /setup/i.test(name), arch)
+    if (setup) return { url: setup, matched: true }
+    const portable = pickAsset(release.assets, (name) => isExe(name) && /portable/i.test(name), arch)
+    if (portable) return { url: portable, matched: true }
+    const anyExe = pickAsset(release.assets, isExe, arch)
+    if (anyExe) return { url: anyExe, matched: true }
+  } else if (platform === 'darwin') {
+    const dmg = pickAsset(release.assets, (name) => /\.dmg$/i.test(name), arch)
+    if (dmg) return { url: dmg, matched: true }
+    // zip 两个平台都有，必须带 mac / darwin 标记才算数
+    const macZip = pickAsset(
+      release.assets,
+      (name) => /\.zip$/i.test(name) && /(mac|darwin|osx)/i.test(name),
+      arch
+    )
+    if (macZip) return { url: macZip, matched: true }
+  }
+  return { url: release.htmlUrl || RELEASE_PAGE, matched: false }
 }
 
 async function fetchLatestRelease(): Promise<FetchOutcome> {
@@ -169,6 +244,9 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
   if (outcome.state === 'none') return { status: 'latest', currentVersion }
   const release = outcome.release
   if (!isNewerVersion(release.tag, currentVersion)) return { status: 'latest', currentVersion }
+  const platform = process.platform
+  const arch = process.arch
+  const download = pickDownloadUrl(release, platform, archKindOf(arch))
   return {
     status: 'update',
     info: {
@@ -176,8 +254,11 @@ export async function checkUpdate(): Promise<UpdateCheckResult> {
       version: release.tag.trim().replace(/^v/i, ''),
       currentVersion,
       notes: release.body,
-      downloadUrl: pickDownloadUrl(release),
-      portable: isPortableRun()
+      downloadUrl: download.url,
+      portable: isPortableRun(),
+      assetMatched: download.matched,
+      platformLabel: platformLabelOf(platform),
+      arch: archLabelOf(arch)
     }
   }
 }

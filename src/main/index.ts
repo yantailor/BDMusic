@@ -1,6 +1,7 @@
 ﻿import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -28,6 +29,8 @@ import {
 import { initThumbar, setThumbarPlaying } from './thumbar'
 import { createTray, destroyTray, refreshTrayMenu, setTrayPlaying } from './tray'
 import { checkUpdate } from './update'
+import * as share from './share'
+import type { ShareTarget } from '../shared/share'
 
 /**
  * 绿色版（portable）数据跟随 exe：electron-builder 的 portable 目标会把双击的 exe 所在目录
@@ -52,6 +55,8 @@ applyPortableUserData()
 
 // 自定义缓存协议必须在 app ready 之前注册
 mediaCache.registerMediaScheme()
+// bdmusic:// 分享链接的系统注册：macOS 挂 open-url 监听，Windows 写注册表
+share.registerShareProtocol()
 
 let mainWindow: BrowserWindow | null = null
 /** 窗口内是否有输入框 / textarea / contenteditable 正在编辑（由渲染层回报） */
@@ -85,6 +90,33 @@ function windowTitleFor(state: PlaybackState): string {
 function applyWindowTitle(title: string): void {
   if (!mainWindow || mainWindow.isDestroyed()) return
   mainWindow.setTitle(title)
+}
+
+/** 任务栏缩略图裁剪区（当前歌曲封面），null 表示显示整窗 */
+let thumbnailClip: Electron.Rectangle | null = null
+
+/** 把裁剪区重新应用到任务栏缩略图；窗口重新显示、任务栏按钮重建后也要补一次 */
+function applyThumbnailClip(): void {
+  if (process.platform !== 'win32') return
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  mainWindow.setThumbnailClip(thumbnailClip ?? { x: 0, y: 0, width: 0, height: 0 })
+}
+
+/** 渲染层上报的是窗口客户区的 DIP 坐标（Electron 内部再换算物理像素），这里只做校验与取整 */
+function normalizeThumbnailClip(value: unknown): Electron.Rectangle | null {
+  if (!value || typeof value !== 'object') return null
+  const rect = value as Partial<Electron.Rectangle>
+  const values = [rect.x, rect.y, rect.width, rect.height]
+  if (!values.every((item) => Number.isFinite(item))) return null
+  const width = Math.round(rect.width as number)
+  const height = Math.round(rect.height as number)
+  if (width <= 0 || height <= 0) return null
+  return {
+    x: Math.max(0, Math.round(rect.x as number)),
+    y: Math.max(0, Math.round(rect.y as number)),
+    width,
+    height
+  }
 }
 
 /** 把音乐控制命令交给渲染层，与窗口内快捷键执行同一段播放逻辑 */
@@ -137,6 +169,24 @@ function showMainWindow(): void {
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.focus()
+}
+
+/**
+ * 分享链接的统一出口：唤出窗口并通知渲染层播放。
+ * 冷启动时渲染层还没挂监听，这里只做暂存，等它启动后主动来取。
+ */
+let pendingShareTarget: ShareTarget | null = null
+
+function deliverShareTarget(target: ShareTarget): void {
+  pendingShareTarget = target
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady()) createWindow()
+  } else if (!mainWindow.webContents.isLoading()) {
+    // 冷启动时页面还在加载，交给 ready-to-show 展示，避免闪出空白窗口
+    showMainWindow()
+  }
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return
+  mainWindow.webContents.send('share:available')
 }
 
 /** 崩溃日志统一落在 userData/crash.log，方便用户反馈问题时提供 */
@@ -285,12 +335,18 @@ function createWindow(): void {
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
     // 任务栏缩略图按钮要等窗口真正出现在任务栏之后再挂
-    if (mainWindow) initThumbar(mainWindow, sendMediaCommand)
+    if (mainWindow) {
+      initThumbar(mainWindow, sendMediaCommand)
+      applyThumbnailClip()
+    }
   })
 
-  // 从托盘隐藏再显示时任务栏按钮会重建，这里补挂一次缩略图按钮
+  // 从托盘隐藏再显示时任务栏按钮会重建，这里补挂一次缩略图按钮并恢复裁剪区
   mainWindow.on('show', () => {
-    if (mainWindow) initThumbar(mainWindow, sendMediaCommand)
+    if (mainWindow) {
+      initThumbar(mainWindow, sendMediaCommand)
+      applyThumbnailClip()
+    }
   })
 
   // 渲染进程崩溃（白屏）：先自动重载，连续崩溃才打断用户
@@ -387,6 +443,8 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null
+    // 新窗口的渲染层会重新上报裁剪区，旧值不能留着
+    thumbnailClip = null
     // 主窗口关掉后歌词浮窗不能单独留着，否则会变成关不掉的孤儿窗口
     lyric.destroyLyricWindow()
   })
@@ -480,6 +538,8 @@ function registerIpc(): void {
   )
   ipcMain.handle('music:album', (_event, id: string) => service.getAlbumPage(id))
   ipcMain.handle('music:playlist', (_event, id: string) => service.getPlaylistPage(id))
+  // 分享链接 / 分享码按 id 取单曲详情，来源只作为解码结果透传
+  ipcMain.handle('music:song', (_event, id: string) => service.getSongById(id))
 
   ipcMain.handle('library:get', () => readLibrary())
   ipcMain.handle('library:save', (_event, data: unknown) => writeLibrary(data))
@@ -534,6 +594,11 @@ function registerIpc(): void {
     // 悬停气泡与缩略图预览共用窗口标题
     applyWindowTitle(windowTitleFor({ isPlaying, nowPlaying: state?.nowPlaying }))
   })
+  // 任务栏缩略图裁剪：渲染层按封面元素的窗口内坐标上报，null 表示恢复整窗缩略图
+  ipcMain.on('window:thumbnail-clip', (_event, rect: unknown) => {
+    thumbnailClip = normalizeThumbnailClip(rect)
+    applyThumbnailClip()
+  })
 
   // 桌面歌词：开关、样式、字号、主题都由主进程保存，歌词内容由主窗口渲染层推进来
   ipcMain.handle('lyric:get-state', () => lyric.getLyricState())
@@ -555,6 +620,15 @@ function registerIpc(): void {
   ipcMain.handle('app:open-external', (_event, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url)
     return undefined
+  })
+  // 分享链接（bdmusic://）交给渲染层：取走即清空，避免重复播放
+  ipcMain.handle('share:take', () => {
+    const target = pendingShareTarget
+    pendingShareTarget = null
+    return target
+  })
+  ipcMain.handle('clipboard:write', (_event, text: string) => {
+    if (typeof text === 'string' && text) clipboard.writeText(text)
   })
   ipcMain.handle('app:version', () => app.getVersion())
   ipcMain.handle('update:check', () => checkUpdate())
@@ -647,8 +721,10 @@ if (!hasSingleInstanceLock) {
   // 已有实例在运行：直接退出，把窗口控制权交给已有实例
   app.quit()
 } else {
-  // 第二个实例被拉起时，唤起并聚焦已有窗口
-  app.on('second-instance', () => {
+  // 第二个实例被拉起时，先从参数里取分享链接（bdmusic://），再唤起并聚焦已有窗口
+  app.on('second-instance', (_event, argv) => {
+    const link = share.extractShareLink(argv)
+    if (link) share.handleShareUrl(link)
     if (!mainWindow || mainWindow.isDestroyed()) {
       if (app.isReady()) createWindow()
       return
@@ -683,6 +759,10 @@ if (!hasSingleInstanceLock) {
       }
     })
     createWindow()
+    // 分享链接统一入口：窗口就绪后接管，再把冷启动参数里的链接补投一次
+    share.setShareTargetHandler(deliverShareTarget)
+    const startupShareLink = share.extractShareLink(process.argv)
+    if (startupShareLink) share.handleShareUrl(startupShareLink)
     createTray({
       iconPath: appIconPath(),
       onCommand: sendMediaCommand,
