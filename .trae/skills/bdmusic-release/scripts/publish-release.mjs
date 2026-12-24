@@ -9,7 +9,8 @@
  *   node .trae/skills/bdmusic-release/scripts/publish-release.mjs --version 1.2.0 --notes-file D:\tmp\notes.md
  *
  * 平台与附件名（同一版本的多平台共用一个 tag，靠附件名区分）：
- *   win（默认）：BD-Music-<version>-win-x64-Setup.exe、BD-Music-<version>-win-x64-portable.exe
+ *   win（默认）：BD-Music-<version>-win-x64-Setup.exe、BD-Music-<version>-win-x64-portable.exe、
+ *               BD-Music-<version>-win-x64.zip
  *   mac        ：BD-Music-<version>-mac-<arch>-Setup.dmg、BD-Music-<version>-mac-<arch>-portable.zip
  * Release 标题：BD Music <version> (Windows) / (macOS) / (Windows, macOS)
  * Release 正文：首行是平台与架构，空一行后接 CHANGELOG 原文。
@@ -105,7 +106,7 @@ const HELP = `用法：node .trae/skills/bdmusic-release/scripts/publish-release
   --help                显示本说明
 
 附件命名（同版本多平台靠文件名区分）：
-  win  BD-Music-<version>-win-x64-Setup.exe / BD-Music-<version>-win-x64-portable.exe
+  win  BD-Music-<version>-win-x64-Setup.exe / BD-Music-<version>-win-x64-portable.exe / BD-Music-<version>-win-x64.zip
   mac  BD-Music-<version>-mac-<arch>-Setup.dmg / BD-Music-<version>-mac-<arch>-portable.zip
 
 token 取值顺序：环境变量 BDMUSIC_RELEASE_TOKEN → %USERPROFILE%\\.bdmusic\\bdm-token.txt → 同目录无后缀的 bdm-token → 旧命名 release-token(.txt)`
@@ -213,6 +214,11 @@ function planAssets(platform, version) {
         arch: 'x64',
         name: `BD-Music-${version}-win-x64-portable.exe`,
         source: `BDMusic-${version}-Win64.exe`
+      },
+      {
+        arch: 'x64',
+        name: `BD-Music-${version}-win-x64.zip`,
+        source: `BD-Music-${version}-x64.zip`
       }
     ]
   }
