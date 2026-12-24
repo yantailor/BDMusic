@@ -15,6 +15,7 @@ import { dirname, join } from 'path'
 import * as mediaCache from './media-cache'
 import { sendFeedback } from './feedback'
 import * as lyric from './lyric-window'
+import * as pet from './pet-window'
 import { readLibrary, writeLibrary } from './music/store'
 import * as service from './music/service'
 import type { Song, TasteProfile } from './music/types'
@@ -332,6 +333,9 @@ function createWindow(): void {
   // 页面自带的 <title> 会在加载完成时覆盖窗口标题，标题统一由播放状态维护
   mainWindow.on('page-title-updated', (event) => event.preventDefault())
 
+  // 应用内的按键转给桌宠：只在主窗口 / 内嵌 webview 里打字时联动，不挂全局键鼠钩子
+  mainWindow.webContents.on('before-input-event', (_event, input) => pet.pushKeyInput(input))
+
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
     // 任务栏缩略图按钮要等窗口真正出现在任务栏之后再挂
@@ -447,11 +451,14 @@ function createWindow(): void {
     thumbnailClip = null
     // 主窗口关掉后歌词浮窗不能单独留着，否则会变成关不掉的孤儿窗口
     lyric.destroyLyricWindow()
+    // 桌宠同理：主程序退出时一起关掉
+    pet.destroyPetWindow()
   })
 
-  // 内嵌站点（B 站 / YouTube）加固：不给站点 preload / Node 能力
+  // 内嵌站点（B 站 / YouTube）加固：不给站点 Node 能力，preload 只允许我们自己的
+  // 「网页出声 → 暂停音乐」探针（渲染层传入的 preload 一律丢弃）
   mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
-    delete webPreferences.preload
+    webPreferences.preload = join(__dirname, '../preload/webview-media.js')
     webPreferences.nodeIntegration = false
     webPreferences.contextIsolation = true
     webPreferences.webSecurity = true
@@ -483,6 +490,9 @@ function createWindow(): void {
     })
     contents.on('enter-html-full-screen', () => mainWindow?.setFullScreen(true))
     contents.on('leave-html-full-screen', () => mainWindow?.setFullScreen(false))
+
+    // 内嵌站点里的按键同样喂给桌宠（B 站搜索框、YouTube 搜索等）
+    contents.on('before-input-event', (_event, input) => pet.pushKeyInput(input))
 
     // Ctrl/Cmd + 滚轮缩放内嵌页面，行为对齐浏览器
     contents.on('zoom-changed', (_zoomEvent, zoomDirection) => {
@@ -593,6 +603,8 @@ function registerIpc(): void {
     setThumbarPlaying(isPlaying)
     // 悬停气泡与缩略图预览共用窗口标题
     applyWindowTitle(windowTitleFor({ isPlaying, nowPlaying: state?.nowPlaying }))
+    // 桌宠跟着播放状态摇摆，暂停就回到待机
+    pet.setPetPlayback(isPlaying)
   })
   // 任务栏缩略图裁剪：渲染层按封面元素的窗口内坐标上报，null 表示恢复整窗缩略图
   ipcMain.on('window:thumbnail-clip', (_event, rect: unknown) => {
@@ -616,6 +628,13 @@ function registerIpc(): void {
     lyric.fitLyricMenu(Number(width), Number(height))
   )
   ipcMain.on('lyric:menu-close', () => lyric.closeLyricMenu())
+
+  // 桌面宠物：开关与釉色由主进程保存，位置拖动由渲染层逐帧上报
+  ipcMain.handle('pet:get-state', () => pet.getPetState())
+  ipcMain.handle('pet:set-enabled', (_event, value: boolean) => pet.setPetEnabled(Boolean(value)))
+  ipcMain.on('pet:move', (_event, x: number, y: number) => pet.movePetWindow(Number(x), Number(y)))
+  ipcMain.on('pet:hit-area', (_event, interactive: boolean) => pet.setPetHitArea(Boolean(interactive)))
+  ipcMain.on('pet:cycle-glaze', () => pet.cyclePetGlaze())
 
   ipcMain.handle('app:open-external', (_event, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url)
@@ -758,6 +777,13 @@ if (!hasSingleInstanceLock) {
         mainWindow.webContents.send('lyric:state', lyric.getLyricState())
       }
     })
+    // 桌宠开关（设置页 / 托盘 / 右键换色）变化时刷新托盘勾选并通知设置页
+    pet.onPetStateChange(() => {
+      refreshTrayMenu()
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('pet:state', pet.getPetState())
+      }
+    })
     createWindow()
     // 分享链接统一入口：窗口就绪后接管，再把冷启动参数里的链接补投一次
     share.setShareTargetHandler(deliverShareTarget)
@@ -771,10 +797,14 @@ if (!hasSingleInstanceLock) {
       isLyricVisible: () => lyric.getLyricState().visible,
       isLyricLocked: () => lyric.getLyricState().locked,
       onToggleLyric: () => lyric.setLyricVisible(!lyric.getLyricState().visible),
-      onToggleLyricLock: () => lyric.setLyricLocked(!lyric.getLyricState().locked)
+      onToggleLyricLock: () => lyric.setLyricLocked(!lyric.getLyricState().locked),
+      isPetEnabled: () => pet.getPetState().enabled,
+      onTogglePet: () => pet.setPetEnabled(!pet.getPetState().enabled)
     })
     // 上次退出时歌词是开着的话，这次启动直接恢复
     lyric.initLyricWindow()
+    // 桌宠默认关闭，只有上次开着才恢复
+    pet.initPetWindow()
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -793,6 +823,7 @@ app.on('will-quit', () => {
   unregisterShortcuts()
   destroyTray()
   lyric.destroyLyricWindow()
+  pet.destroyPetWindow()
 })
 
 // 退出前把推荐模块的内存状态（画像 / 共现 / 配置 / 行为日志）刷回文件

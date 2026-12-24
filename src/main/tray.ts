@@ -13,6 +13,9 @@ interface TrayOptions {
   isLyricLocked: () => boolean
   onToggleLyric: () => void
   onToggleLyricLock: () => void
+  /** 桌面宠物的开关同样由主进程持有，托盘只展示勾选并转发点击 */
+  isPetEnabled: () => boolean
+  onTogglePet: () => void
 }
 
 /** Windows 托盘区按 32px 取图，系统再缩到任务栏尺寸；其他平台用 18px */
@@ -53,6 +56,12 @@ function buildMenu(): Menu {
       // 没显示歌词时锁定没有意义
       enabled: lyricVisible,
       click: () => current?.onToggleLyricLock()
+    },
+    {
+      label: '显示桌面宠物',
+      type: 'checkbox',
+      checked: current?.isPetEnabled() ?? false,
+      click: () => current?.onTogglePet()
     },
     { type: 'separator' },
     { label: '显示主窗口', click: () => current?.onShowWindow() },

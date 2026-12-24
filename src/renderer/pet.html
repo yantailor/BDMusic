@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data: blob:; media-src * data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BD Music 桌面宠物</title>
+  </head>
+  <body>
+    <!-- 桌宠本体全部画在这块透明画布上：无边框、无 DOM 控件，窗口本身就是角色 -->
+    <canvas id="pet" aria-label="桌面宠物麻薯青蛙"></canvas>
+    <script type="module" src="/src/pet/main.ts"></script>
+  </body>
+</html>

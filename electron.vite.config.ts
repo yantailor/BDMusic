@@ -15,7 +15,11 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {
-        input: resolve(__dirname, 'src/preload/index.ts')
+        input: {
+          index: resolve(__dirname, 'src/preload/index.ts'),
+          // 内嵌站点的 preload：只上报「网页开始出声」，由主进程强制挂载
+          'webview-media': resolve(__dirname, 'src/preload/webview-media.ts')
+        }
       }
     }
   },
@@ -29,10 +33,11 @@ export default defineConfig({
     plugins: [react()],
     build: {
       rollupOptions: {
-        // 第二个入口：桌面歌词浮窗，独立文档、不带主窗口的样式与状态
+        // 第三个入口：桌面宠物浮窗，独立文档，只有一块透明画布
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
-          lyric: resolve(__dirname, 'src/renderer/lyric.html')
+          lyric: resolve(__dirname, 'src/renderer/lyric.html'),
+          pet: resolve(__dirname, 'src/renderer/pet.html')
         }
       }
     }

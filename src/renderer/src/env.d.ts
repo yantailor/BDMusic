@@ -31,6 +31,7 @@ declare global {
         | 'did-stop-loading'
         | 'did-fail-load'
         | 'dom-ready'
+        | 'ipc-message'
         | 'page-title-updated',
       listener: (e: any) => void,
       options?: boolean | AddEventListenerOptions

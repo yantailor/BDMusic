@@ -7,6 +7,7 @@ import type {
   LyricTheme,
   LyricWindowState
 } from '../main/lyric-window'
+import type { PetInput, PetWindowState } from '../main/pet-window'
 import type { MediaCommand, ShortcutStatus } from '../main/shortcuts'
 import type { UpdateCheckResult } from '../main/update'
 import type {
@@ -140,6 +141,25 @@ const api = {
     const listener = (_event: unknown, payload: LyricWindowPayload): void => callback(payload)
     ipcRenderer.on('lyric:payload', listener)
     return () => ipcRenderer.removeListener('lyric:payload', listener)
+  },
+  /** 桌面宠物：开关与釉色由主进程持有，设置页 / 托盘 / 宠物窗口共用同一份状态 */
+  getPetState: (): Promise<PetWindowState> => ipcRenderer.invoke('pet:get-state'),
+  setPetEnabled: (value: boolean): Promise<void> => ipcRenderer.invoke('pet:set-enabled', value),
+  /** 宠物窗口拖动：渲染层按住指针把新的窗口左上角交过去 */
+  movePetWindow: (x: number, y: number): void => ipcRenderer.send('pet:move', x, y),
+  /** 指针是否落在角色身上：据此在「鼠标穿透 / 可点击」之间切换，透明区域不挡桌面 */
+  setPetHitArea: (interactive: boolean): void => ipcRenderer.send('pet:hit-area', interactive),
+  cyclePetGlaze: (): void => ipcRenderer.send('pet:cycle-glaze'),
+  onPetState: (callback: (state: PetWindowState) => void): (() => void) => {
+    const listener = (_event: unknown, state: PetWindowState): void => callback(state)
+    ipcRenderer.on('pet:state', listener)
+    return () => ipcRenderer.removeListener('pet:state', listener)
+  },
+  /** 宠物窗口的输入流：按键胶囊与播放状态 */
+  onPetInput: (callback: (input: PetInput) => void): (() => void) => {
+    const listener = (_event: unknown, input: PetInput): void => callback(input)
+    ipcRenderer.on('pet:input', listener)
+    return () => ipcRenderer.removeListener('pet:input', listener)
   },
   onMediaCommand: (callback: (command: MediaCommand) => void): (() => void) => {
     const listener = (_event: unknown, command: MediaCommand): void => callback(command)

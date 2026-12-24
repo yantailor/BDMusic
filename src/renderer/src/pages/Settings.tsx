@@ -1,4 +1,5 @@
 import {
+  ChevronDown,
   FolderOpen,
   Github,
   HardDrive,
@@ -9,12 +10,14 @@ import {
   RotateCcw,
   RotateCw,
   Send,
+  Sparkles,
   Trash2,
   X
 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { FEEDBACK_MAX_LENGTH } from '../../../shared/constants'
 import type { LyricStyle, LyricWindowState } from '../../../main/lyric-window'
+import type { PetWindowState } from '../../../main/pet-window'
 import BackgroundPicker from '../components/BackgroundPicker'
 import { ConfirmDialog } from '../components/Dialogs'
 import Slider from '../components/Slider'
@@ -43,6 +46,19 @@ const LYRIC_STYLES: Array<{ id: LyricStyle; name: string; hint: string }> = [
 
 const LYRIC_FONT_MIN = 14
 const LYRIC_FONT_MAX = 72
+
+/** 桌宠玩法说明：和 pet/main.ts 里实际实现的动作一一对应，默认收起 */
+const PET_GUIDE: Array<{ action: string; effect: string }> = [
+  { action: '拖动', effect: '按住奶蛙拖到任意位置，松手后记住坐标，下次启动回到原位' },
+  { action: '单击', effect: '后仰笑一下，头顶冒一句怪话' },
+  { action: '双击', effect: '直接进入 3.2 秒暴走：彩虹残影 + 满屏笑声粒子 + 原版狂笑动画' },
+  { action: '打字', effect: '在 BD Music 里打字（含 B 站 / 抖音 / YouTube 内嵌页），奶蛙左右手交替伸向键盘，头顶只留最近 6 个按键' },
+  { action: '连击', effect: '1.2 秒内敲满 8 次触发一次暴走，冷却 3.6 秒，避免一直发疯' },
+  { action: '右键', effect: '换一套配色（黄 / 抹茶 / 蜜桃 / 冰蓝），选择会被记住' },
+  { action: '放音乐', effect: '播放中跟着节奏轻轻晃动，暂停就回到待机' },
+  { action: '静音', effect: '桌宠本身不发声音，不会和正在播放的音乐抢声道' },
+  { action: '鼠标穿透', effect: '透明区域点击会穿透到桌面，只有压在奶蛙身上才是可点的，不挡主窗口操作' }
+]
 
 function bytesOf(info: CacheInfo | null, kind: string): number {
   return info?.kinds.find((item) => item.kind === kind)?.bytes || 0
@@ -152,6 +168,26 @@ export default function SettingsPage() {
   const lyricSupported = typeof window.bdMusic?.getLyricState === 'function'
   const [lyricState, setLyricState] = useState<LyricWindowState | null>(null)
   const [lyricSize, setLyricSize] = useState(28)
+
+  // 桌面宠物同样由主进程持有（开关 / 釉色 / 位置），这里只同步显示
+  const petSupported = typeof window.bdMusic?.getPetState === 'function'
+  const [petState, setPetState] = useState<PetWindowState | null>(null)
+
+  useEffect(() => {
+    if (typeof window.bdMusic?.getPetState !== 'function') return undefined
+    let alive = true
+    void window.bdMusic
+      .getPetState()
+      .then((state) => {
+        if (alive) setPetState(state)
+      })
+      .catch(() => undefined)
+    const off = window.bdMusic.onPetState((state) => setPetState(state))
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
 
   useEffect(() => {
     if (typeof window.bdMusic?.getLyricState !== 'function') return undefined
@@ -465,6 +501,60 @@ export default function SettingsPage() {
             <span className="lyric-size-value">{Math.round(lyricSize)} px</span>
           </div>
         </div>
+      </section>
+
+      <section className="settings-card">
+        <div className="settings-card-head">
+          <div>
+            <h2>桌面宠物</h2>
+            <p>一只独立浮窗的奶蛙，透明无边框、置顶、不抢焦点，退出主程序时一起关掉</p>
+          </div>
+          <span className="badge badge-blue">
+            <Sparkles size={12} />
+            {petState?.enabled ? '待机中' : '已关闭'}
+          </span>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>显示桌面宠物</strong>
+            <small>
+              默认关闭，开启后立刻出现在屏幕右下角；位置和配色都会被记住，托盘右键菜单也能直接开关
+            </small>
+          </div>
+          <div className="settings-control">
+            <button
+              className={cn('switch', petState?.enabled && 'is-on')}
+              role="switch"
+              aria-checked={petState?.enabled ?? false}
+              aria-label="显示桌面宠物"
+              disabled={!petSupported}
+              onClick={() => void window.bdMusic.setPetEnabled(!petState?.enabled)}
+            >
+              <span className="switch-knob" />
+            </button>
+          </div>
+        </div>
+
+        <details className="settings-disclosure">
+          <summary>
+            <span className="disclosure-title">玩法说明</span>
+            <span className="disclosure-hint">怎么拖动、怎么互动、有哪些动作</span>
+            <ChevronDown size={14} className="disclosure-arrow" />
+          </summary>
+          <dl className="pet-guide">
+            {PET_GUIDE.map((item) => (
+              <div className="pet-guide-row" key={item.action}>
+                <dt>{item.action}</dt>
+                <dd>{item.effect}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+
+        <p className="settings-note pet-credit">
+          角色素材：NaiwaMagicPet by xjsbx8 · 作者授权个人非商业使用；图层装配与全部动画交互均在本项目内独立实现
+        </p>
       </section>
 
       <section className="settings-card">
