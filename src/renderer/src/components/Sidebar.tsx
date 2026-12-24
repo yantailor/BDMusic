@@ -368,6 +368,7 @@ export default function Sidebar() {
   const theme = useAppStore((state) => state.theme)
   const username = useAppStore((state) => state.username)
   const setUsername = useAppStore((state) => state.setUsername)
+  const setShowXmasTree = useAppStore((state) => state.setShowXmasTree)
   const [creating, setCreating] = useState(false)
 
   const route = navStack[navIndex]
@@ -419,7 +420,13 @@ export default function Sidebar() {
   if (theme === 'skeuo') {
     return (
       <aside className="sidebar sidebar-apple">
-        <div className="sidebar-brand apple-brand">
+        <button
+          type="button"
+          className="sidebar-brand apple-brand brand-mark"
+          onClick={() => setShowXmasTree(true)}
+          title="小彩蛋：点开圣诞树"
+          aria-label="打开彩蛋：圣诞树"
+        >
           <span className="brand-logo">
             <img src={logo} alt="BD Music" />
           </span>
@@ -427,7 +434,10 @@ export default function Sidebar() {
             <strong>BD Music</strong>
             <small>Powered By 奶娃</small>
           </div>
-        </div>
+          <span className="brand-egg" aria-hidden="true">
+            ✦
+          </span>
+        </button>
 
         <div className="sidebar-scroll apple-scroll">
           <div className="apple-group-label">BD Music</div>
@@ -542,7 +552,13 @@ export default function Sidebar() {
 
   return (
     <aside className="sidebar">
-      <div className="sidebar-brand">
+      <button
+        type="button"
+        className="sidebar-brand brand-mark"
+        onClick={() => setShowXmasTree(true)}
+        title="小彩蛋：点开圣诞树"
+        aria-label="打开彩蛋：圣诞树"
+      >
         <span className="brand-logo">
           <img src={logo} alt="BD Music" />
         </span>
@@ -550,7 +566,10 @@ export default function Sidebar() {
           <strong>BD Music</strong>
           <small>听见好心情</small>
         </div>
-      </div>
+        <span className="brand-egg" aria-hidden="true">
+          ✦
+        </span>
+      </button>
 
       <div className="sidebar-scroll">
         <div className="nav-card">

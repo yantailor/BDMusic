@@ -249,6 +249,8 @@ interface AppState {
   radioActive: boolean
   showQueue: boolean
   showNowPlaying: boolean
+  /** 圣诞树彩蛋覆盖层（点左上角标识进入，不影响播放器） */
+  showXmasTree: boolean
   lyrics: LyricLine[]
   lyricsRaw: string
   lyricLoading: boolean
@@ -271,6 +273,7 @@ interface AppState {
   clearQueue: () => void
   setShowQueue: (value: boolean) => void
   setShowNowPlaying: (value: boolean) => void
+  setShowXmasTree: (value: boolean) => void
   setLyrics: (lines: LyricLine[], raw: string) => void
   setLyricLoading: (value: boolean) => void
 
@@ -629,6 +632,7 @@ export const useAppStore = create<AppState>()(
     radioActive: false,
     showQueue: false,
     showNowPlaying: false,
+    showXmasTree: false,
     lyrics: [],
     lyricsRaw: '',
     lyricLoading: false,
@@ -731,6 +735,7 @@ export const useAppStore = create<AppState>()(
     clearQueue: () => set({ queue: [], currentIndex: -1, isPlaying: false, progress: 0, duration: 0, radioActive: false }),
     setShowQueue: (value) => set({ showQueue: value }),
     setShowNowPlaying: (value) => set({ showNowPlaying: value }),
+    setShowXmasTree: (value) => set({ showXmasTree: value }),
     setLyrics: (lines, raw) => set({ lyrics: lines, lyricsRaw: raw }),
     setLyricLoading: (value) => set({ lyricLoading: value }),
 

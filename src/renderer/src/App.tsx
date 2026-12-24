@@ -7,6 +7,7 @@ import UpdatePrompt from './components/UpdatePrompt'
 import TopBar from './components/TopBar'
 import NowPlaying from './components/NowPlaying'
 import LyricBridge from './components/LyricBridge'
+import XmasTree from './components/XmasTree'
 import { initPlayer, runMediaCommand } from './player'
 import { openSharedSong } from './actions'
 import { initThumbnailCover } from './thumbnail'
@@ -379,6 +380,7 @@ export default function App() {
         <QueueDrawer />
         <Toast />
         <UpdatePrompt />
+        <XmasTree />
         <PersistLibrary />
         <LyricBridge />
       </div>
