@@ -1,5 +1,6 @@
 import { ExternalLink, Loader2, Maximize2, RefreshCw, Send, ShieldAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { pauseForEmbeddedMedia } from '../player'
 import { useAppStore } from '../store'
 import { cn } from '../utils'
 
@@ -95,6 +96,9 @@ const FAIL_REASONS: Record<number, string> = {
 }
 
 const IGNORED_ERROR = -3 // ERR_ABORTED：导航被新的跳转打断，不算失败
+
+// 站点 preload（webview-media.ts）里的「网页开始出声」通道，由主进程强制挂载
+const EMBED_MEDIA_CHANNEL = 'bd-embed-media-play'
 
 // React 会把未知标签（不含 “-” 的 <webview> 不算自定义元素）上的布尔属性直接丢掉，
 // 必须用字符串，allowpopups 才会真正落到 DOM，站内 target=_blank 链接才能进到主进程的窗口处理
@@ -198,12 +202,19 @@ export function WebviewPage({ config, active = true }: WebviewPageProps) {
       setFail({ code: event.errorCode, description: event.errorDescription || '' })
     }
 
+    // 网页开始出声（视频 / 音频）时让音乐让路：站点 preload 通过 sendToHost 通知
+    const onHostMessage = (event: { channel?: string }): void => {
+      if (event.channel !== EMBED_MEDIA_CHANNEL) return
+      pauseForEmbeddedMedia()
+    }
+
     node.addEventListener('did-start-loading', onStart)
     node.addEventListener('dom-ready', onDomReady)
     node.addEventListener('did-navigate', onNavigate)
     node.addEventListener('did-navigate-in-page', onNavigate)
     node.addEventListener('did-stop-loading', onStop)
     node.addEventListener('did-fail-load', onFail)
+    node.addEventListener('ipc-message', onHostMessage)
 
     detachRef.current = () => {
       node.removeEventListener('did-start-loading', onStart)
@@ -212,6 +223,7 @@ export function WebviewPage({ config, active = true }: WebviewPageProps) {
       node.removeEventListener('did-navigate-in-page', onNavigate)
       node.removeEventListener('did-stop-loading', onStop)
       node.removeEventListener('did-fail-load', onFail)
+      node.removeEventListener('ipc-message', onHostMessage)
     }
   }
 
@@ -310,7 +322,7 @@ export function WebviewPage({ config, active = true }: WebviewPageProps) {
             {loading ? (
               <Loader2 size={13} className="spin" />
             ) : (
-              <div className="bili-lock" style={{ background: config.accent }} />
+              <div className="bili-lock" />
             )}
           </div>
           <input
@@ -328,7 +340,6 @@ export function WebviewPage({ config, active = true }: WebviewPageProps) {
             className="bili-address-go"
             onClick={() => handleGo()}
             title="前往"
-            style={{ background: config.accent }}
           >
             <Send size={14} />
           </button>
@@ -360,7 +371,7 @@ export function WebviewPage({ config, active = true }: WebviewPageProps) {
       {/* 站点限制提示（如抖音强制登录），可直接在本机登录或改用浏览器 */}
       {config.notice && noticeOpen && !fail && (
         <div className="bili-notice">
-          <span className="bili-notice-dot" style={{ background: config.accent }} />
+          <span className="bili-notice-dot" />
           <p>{config.notice}</p>
           <button className="bili-notice-action" onClick={openInBrowser}>
             <ExternalLink size={13} />
@@ -377,7 +388,7 @@ export function WebviewPage({ config, active = true }: WebviewPageProps) {
         {fail ? (
           <div className="bili-fallback">
             <div className="bili-fallback-card">
-              <span className="bili-fallback-icon" style={{ color: config.accent }}>
+              <span className="bili-fallback-icon">
                 <ShieldAlert size={30} />
               </span>
               <h2>{config.label} 暂时无法在应用内显示</h2>
@@ -387,7 +398,7 @@ export function WebviewPage({ config, active = true }: WebviewPageProps) {
               </p>
               <p className="bili-fallback-hint">{config.networkHint}</p>
               <div className="bili-fallback-actions">
-                <button className="bili-fallback-btn primary" style={{ background: config.accent }} onClick={reload}>
+                <button className="bili-fallback-btn primary" onClick={reload}>
                   <RefreshCw size={14} />
                   重试
                 </button>
@@ -412,7 +423,7 @@ export function WebviewPage({ config, active = true }: WebviewPageProps) {
             webpreferences="nodeIntegration=no,contextIsolation=yes,webSecurity=yes,backgroundThrottling=no"
           />
         )}
-        {loading && !fail && <div className="bili-loading-bar" style={{ color: config.accent }} />}
+        {loading && !fail && <div className="bili-loading-bar" />}
       </div>
     </div>
   )

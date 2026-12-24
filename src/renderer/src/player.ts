@@ -633,6 +633,18 @@ function cancelPendingLoad(): void {
   state.setTrialSeconds(0)
 }
 
+/**
+ * 内嵌视频站（B 站 / 抖音 / YouTube）开始播放时给音乐让路：
+ * 只在音乐确实在播时暂停，不切歌、不恢复；网页停下也不会自动重新播放。
+ */
+export function pauseForEmbeddedMedia(): void {
+  const state = store()
+  if (!state.isPlaying || state.isLoading) return
+  desiredPlaying = false
+  state.setPlaying(false)
+  audio.pause()
+}
+
 export function togglePlay(): void {
   const state = store()
   if (!state.queue.length) {
