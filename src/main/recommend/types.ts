@@ -14,6 +14,8 @@ export type RecommendEventType =
   | 'skip'
   | 'like'
   | 'dislike'
+  /** 撤销同一曲目最近一次的「不喜欢」：负向统计与硬性排除一并失效 */
+  | 'dislike_undo'
   | 'add_to_playlist'
   | 'search_click'
 

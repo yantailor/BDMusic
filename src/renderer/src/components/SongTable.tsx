@@ -1,102 +1,13 @@
-import { Globe, Heart, ListPlus, Play, Share2, ThumbsDown, Trash2 } from 'lucide-react'
+import { Heart, ListPlus, Play, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { copySongShareText, copySongWebLink } from '../actions'
-import { dislikeSong, playSong } from '../player'
+import { playSong } from '../player'
 import { useAppStore } from '../store'
 import type { Song } from '../types'
 import { artistsText, cn, formatTime } from '../utils'
+import BeatBars from './BeatBars'
 import Cover from './Cover'
 import { PlaylistPicker } from './Dialogs'
-
-interface SongMenuState {
-  song: Song
-  x: number
-  y: number
-}
-
-/** 歌曲右键菜单：分享（分享码 + 分享页链接）与「不喜欢」 */
-function SongContextMenu({ state, onClose }: { state: SongMenuState | null; onClose: () => void }) {
-  useEffect(() => {
-    if (!state) return
-    const close = () => onClose()
-    window.addEventListener('click', close)
-    window.addEventListener('scroll', close, true)
-    window.addEventListener('contextmenu', close)
-    window.addEventListener('resize', close)
-    return () => {
-      window.removeEventListener('click', close)
-      window.removeEventListener('scroll', close, true)
-      window.removeEventListener('contextmenu', close)
-      window.removeEventListener('resize', close)
-    }
-  }, [state, onClose])
-
-  if (!state) return null
-  return (
-    <div className="song-menu" style={{ left: state.x, top: state.y }} onClick={(event) => event.stopPropagation()}>
-      <button
-        className="song-menu-item"
-        onClick={() => {
-          void copySongShareText(state.song)
-          onClose()
-        }}
-      >
-        <Share2 size={14} />
-        复制分享文本
-      </button>
-      <button
-        className="song-menu-item"
-        onClick={() => {
-          void copySongWebLink(state.song)
-          onClose()
-        }}
-      >
-        <Globe size={14} />
-        复制网页链接
-      </button>
-      <button
-        className="song-menu-item danger"
-        onClick={() => {
-          dislikeSong(state.song)
-          onClose()
-        }}
-      >
-        <ThumbsDown size={14} />
-        不喜欢
-      </button>
-    </div>
-  )
-}
-
-function useSongMenu(): {
-  state: SongMenuState | null
-  open: (song: Song, event: React.MouseEvent) => void
-  close: () => void
-} {
-  const [state, setState] = useState<SongMenuState | null>(null)
-  const open = (song: Song, event: React.MouseEvent): void => {
-    event.preventDefault()
-    event.stopPropagation()
-    setState({
-      song,
-      // 贴边时向内收，菜单不会被窗口裁掉
-      x: Math.min(event.clientX, Math.max(8, window.innerWidth - 168)),
-      y: Math.min(event.clientY, Math.max(8, window.innerHeight - 150))
-    })
-  }
-  return { state, open, close: () => setState(null) }
-}
-
-function Equalizer({ playing }: { playing: boolean }) {
-  return (
-    <span className={cn('eq', !playing && 'is-paused')} aria-hidden>
-      <i />
-      <i />
-      <i />
-      <i />
-    </span>
-  )
-}
+import { SongMenuLayer, useSongMenu } from './SongMenu'
 
 interface SongTableProps {
   songs: Song[]
@@ -143,12 +54,11 @@ export default function SongTable({
               key={`${song.id}-${index}`}
               className={cn('song-row', active && 'is-current')}
               onClick={() => playSong(song, context || songs)}
-              onContextMenu={(event) => menu.open(song, event)}
+              onContextMenu={(event) => menu.open(song, event, context || songs)}
             >
               {showIndex && (
                 <div className="song-index">
-                  <span className="idx">{index + 1}</span>
-                  {active && <Equalizer playing={isPlaying} />}
+                  {active ? <BeatBars playing={isPlaying} /> : <span className="idx">{index + 1}</span>}
                   <button
                     className="row-play"
                     aria-label="播放"
@@ -256,7 +166,7 @@ export default function SongTable({
         })}
       </div>
       {pickerSong && <PlaylistPicker songs={[pickerSong]} onClose={() => setPickerSong(null)} />}
-      <SongContextMenu state={menu.state} onClose={menu.close} />
+      <SongMenuLayer api={menu} />
     </>
   )
 }
@@ -289,7 +199,7 @@ export function SongGrid({ songs, context, emptyText = '暂无推荐' }: SongGri
               key={song.id}
               className={cn('song-grid-item', active && 'is-current')}
               onDoubleClick={() => playSong(song, context || songs)}
-              onContextMenu={(event) => menu.open(song, event)}
+              onContextMenu={(event) => menu.open(song, event, context || songs)}
             >
             <div className="song-grid-cover-wrap">
               <Cover
@@ -309,10 +219,10 @@ export function SongGrid({ songs, context, emptyText = '暂无推荐' }: SongGri
               >
                 <Play size={16} fill="currentColor" />
               </button>
-              {active && <Equalizer playing={isPlaying} />}
             </div>
             <div className="song-grid-info">
               <div className="song-grid-title">
+                {active && <BeatBars playing={isPlaying} />}
                 <span className="text-ellipsis">{song.name}</span>
               </div>
               <div className="song-grid-artist text-ellipsis">
@@ -345,7 +255,7 @@ export function SongGrid({ songs, context, emptyText = '暂无推荐' }: SongGri
         )
       })}
       </div>
-      <SongContextMenu state={menu.state} onClose={menu.close} />
+      <SongMenuLayer api={menu} />
     </>
   )
 }

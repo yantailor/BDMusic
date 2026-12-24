@@ -655,7 +655,9 @@ async function serveFile(request: Request, filePath: string, cacheControl: strin
   const headers = new Headers({
     'Content-Type': contentTypeFor(filePath),
     'Accept-Ranges': 'bytes',
-    'Cache-Control': cacheControl
+    'Cache-Control': cacheControl,
+    // 渲染层要把音频接进 Web Audio 取频谱，本地协议也必须显式放开跨域读取
+    'Access-Control-Allow-Origin': '*'
   })
   const rangeHeader = request.headers.get('range')
   if (rangeHeader) {

@@ -16,9 +16,10 @@ export default function AlbumPage() {
   const addToQueue = useAppStore((state) => state.addToQueue)
   const toggleLike = useAppStore((state) => state.toggleLike)
   const likes = useAppStore((state) => state.likes)
+  const albumLikes = useAppStore((state) => state.albumLikes)
+  const toggleAlbumLike = useAppStore((state) => state.toggleAlbumLike)
   const setIndex = useAppStore((state) => state.setIndex)
   const queue = useAppStore((state) => state.queue)
-  const showToast = useAppStore((state) => state.showToast)
   const id = route.id || ''
 
   const [data, setData] = useState<AlbumPageData | null>(null)
@@ -101,6 +102,8 @@ export default function AlbumPage() {
 
   const isLiked = (s: Song): boolean => likes.some((l) => l.id === s.id)
   const inQueue = (s: Song): boolean => queue.some((q) => q.id === s.id)
+  const albumCollected = albumLikes.some((item) => item.id === id)
+  const albumArtistName = album.artists.map((artist) => artist.name).join(' / ')
 
   return (
     <div className="page album-page">
@@ -157,26 +160,20 @@ export default function AlbumPage() {
               播放全部
             </button>
             <button
-              className="ghost-btn"
-              disabled={!songs.length}
-              onClick={() => {
-                const liked = likes.some((l) => l.id === songs[0]?.id)
-                if (liked) {
-                  // 移除所有本专辑歌曲的点赞
-                  songs.forEach((s) => {
-                    if (likes.some((l) => l.id === s.id)) toggleLike(s)
-                  })
-                  showToast('已取消收藏该专辑')
-                } else {
-                  songs.forEach((s) => {
-                    if (!likes.some((l) => l.id === s.id)) toggleLike(s)
-                  })
-                  showToast(`已收藏 ${songs.length} 首歌曲`)
-                }
-              }}
+              className={cn('ghost-btn album-collect-btn', albumCollected && 'is-collected')}
+              aria-pressed={albumCollected}
+              onClick={() =>
+                toggleAlbumLike({
+                  id,
+                  name: title,
+                  cover: album.cover,
+                  artistName: albumArtistName,
+                  songs
+                })
+              }
             >
-              <Heart size={16} />
-              收藏
+              <Heart size={16} fill={albumCollected ? 'currentColor' : 'none'} />
+              {albumCollected ? '已收藏专辑' : '收藏专辑'}
             </button>
             <button className="ghost-btn" disabled={!songs.length} onClick={() => addToQueue(songs, false)}>
               <ListPlus size={16} />

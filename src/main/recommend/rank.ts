@@ -27,6 +27,8 @@ export interface RankContext {
   negativeVector: BlockVector | null
   /** 有过不喜欢记录的歌手 */
   dislikedArtists: Set<string>
+  /** 收藏专辑 / 关注歌手带来的艺人倾斜（0 表示没有该信号） */
+  artistAffinity: (artistName: string) => number
 }
 
 export interface RankedCandidate {
@@ -115,7 +117,9 @@ function dislikePenalty(ctx: RankContext, candidate: RecallCandidate): number {
     const known = ctx.knownArtists.has(primaryArtistName(candidate))
     const novelty = known ? config.novelty.knownArtist : config.novelty.unknownArtist
     const confidence = 0.8 + 0.2 * Math.max(0, Math.min(1, candidate.confidence))
-    const coarse = base * novelty * confidence * dislikePenalty(ctx, candidate)
+    // 收藏专辑 / 关注歌手只做轻微倾斜（最多 +28%），不改变原有的相似度与新颖度结构
+    const affinity = 1 + ctx.artistAffinity(primaryArtistName(candidate))
+    const coarse = base * novelty * confidence * dislikePenalty(ctx, candidate) * affinity
 
     const plays = ctx.playCounts.get(candidate.song.id) || 0
     const raw =

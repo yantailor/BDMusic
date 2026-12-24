@@ -15,8 +15,9 @@ import {
   Search,
   Sparkles,
   Disc3,
-  PlayCircle,
   Settings as SettingsIcon,
+  Tv,
+  UserRound,
   X,
   Youtube
 } from 'lucide-react'
@@ -358,6 +359,8 @@ export default function Sidebar() {
   const navIndex = useAppStore((state) => state.navIndex)
   const navigate = useAppStore((state) => state.navigate)
   const likes = useAppStore((state) => state.likes)
+  const albumLikes = useAppStore((state) => state.albumLikes)
+  const artistFollows = useAppStore((state) => state.artistFollows)
   const history = useAppStore((state) => state.history)
   const queue = useAppStore((state) => state.queue)
   const playlists = useAppStore((state) => state.playlists)
@@ -391,46 +394,148 @@ export default function Sidebar() {
     { key: 'local', label: '本地和下载', icon: Download, count: cachedAudioCount, page: 'local' as const }
   ]
 
-  // 拟物主题：Apple Music 式极窄图标导航（不放自建歌单树）
-  const railItems = [
-    { key: 'search', label: '搜索', icon: Search, page: 'search' as const },
+  // 拟物（BD Music 浅色）侧栏：分组导航 + 资料库分类 + 自建歌单
+  const appleNav = [
     { key: 'home', label: '主页', icon: Home, page: 'home' as const },
     { key: 'daily', label: '新发现', icon: Compass, page: 'daily' as const },
-    { key: 'radio', label: '广播', icon: RadioIcon, page: 'radio' as const },
-    { key: 'likes', label: '资料库', icon: Heart, page: 'likes' as const },
-    { key: 'video', label: '视频', icon: PlayCircle, page: 'bilibili' as const },
-    { key: 'douyin', label: '抖音', icon: Music2, page: 'douyin' as const },
-    { key: 'youtube', label: 'YouTube', icon: Youtube, page: 'youtube' as const },
-    { key: 'settings', label: '设置', icon: SettingsIcon, page: 'settings' as const }
+    { key: 'radio', label: '广播', icon: RadioIcon, page: 'radio' as const }
   ]
+  const appleLibrary = [
+    { key: 'recent', label: '最近添加', icon: Clock3, page: 'recent' as const },
+    { key: 'artists', label: '艺人', icon: UserRound, page: 'likes' as const, tab: 'artists' },
+    { key: 'albums', label: '专辑', icon: Disc3, page: 'likes' as const, tab: 'albums' },
+    { key: 'songs', label: '歌曲', icon: Music2, page: 'likes' as const, tab: 'songs' },
+    { key: 'local', label: '本地和下载', icon: Download, page: 'local' as const },
+    { key: 'foryou', label: '专属推荐', icon: Sparkles, page: 'foryou' as const }
+  ]
+  const videoEntries = [
+    { key: 'bilibili', label: 'B 站', icon: Tv, color: '#00A1D6', page: 'bilibili' as const },
+    { key: 'douyin', label: '抖音', icon: Music2, color: '#FE2C55', page: 'douyin' as const },
+    { key: 'youtube', label: 'YouTube', icon: Youtube, color: '#FF0000', page: 'youtube' as const }
+  ]
+  const navActive = (item: { page: string; tab?: string }): boolean =>
+    route.page === item.page && (item.tab ? (route.tab || 'songs') === item.tab : !item.tab)
 
   if (theme === 'skeuo') {
     return (
-      <aside className="sidebar sidebar-rail">
-        <div className="rail-brand" title="BD Music">
-          <span className="rail-logo">
-            <img src={logo} alt="" />
+      <aside className="sidebar sidebar-apple">
+        <div className="sidebar-brand apple-brand">
+          <span className="brand-logo">
+            <img src={logo} alt="BD Music" />
           </span>
-          <span className="rail-word">music</span>
+          <div className="brand-text">
+            <strong>BD Music</strong>
+            <small>Powered By 奶娃</small>
+          </div>
         </div>
-        <nav className="rail-nav">
-          {railItems.map((item) => {
-            const Icon = item.icon
-            return (
-              <button
-                key={item.key}
-                className={cn('rail-item', isActive(item.page) && 'is-active')}
-                onClick={() => navigate({ page: item.page })}
-              >
-                <Icon size={15} />
-                <span>{item.label}</span>
+
+        <div className="sidebar-scroll apple-scroll">
+          <div className="apple-group-label">BD Music</div>
+          <nav className="apple-nav">
+            {appleNav.map((item) => {
+              const Icon = item.icon
+              return (
+                <button
+                  key={item.key}
+                  className={cn('apple-nav-item', navActive(item) && 'is-active')}
+                  onClick={() => navigate({ page: item.page })}
+                >
+                  <Icon size={15} />
+                  <span>{item.label}</span>
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="apple-group-label">资料库</div>
+          <nav className="apple-nav">
+            {appleLibrary.map((item) => {
+              const Icon = item.icon
+              return (
+                <button
+                  key={item.key}
+                  className={cn('apple-nav-item', navActive(item) && 'is-active')}
+                  onClick={() => navigate({ page: item.page, tab: item.tab })}
+                >
+                  <Icon size={15} />
+                  <span>{item.label}</span>
+                  {item.key === 'songs' && likes.length > 0 && <em>{likes.length > 999 ? '999+' : likes.length}</em>}
+                  {item.key === 'albums' && albumLikes.length > 0 && <em>{albumLikes.length}</em>}
+                  {item.key === 'artists' && artistFollows.length > 0 && <em>{artistFollows.length}</em>}
+                </button>
+              )
+            })}
+          </nav>
+
+          <div className="apple-group-row">
+            <span className="apple-group-label">播放列表</span>
+            <button className="apple-add" onClick={() => setCreating(true)} aria-label="新建歌单">
+              <Plus size={13} />
+            </button>
+          </div>
+          <nav className="apple-nav apple-playlists">
+            {playlists.length === 0 && (
+              <button className="apple-playlist-empty" onClick={() => setCreating(true)}>
+                <Plus size={12} />
+                新建播放列表
               </button>
-            )
-          })}
-        </nav>
-        <div className="rail-foot">
-          <InlineUserName value={username} variant="rail" onSave={setUsername} />
+            )}
+            {playlists.map((playlist) => (
+              <button
+                key={playlist.id}
+                className={cn(
+                  'apple-playlist-item',
+                  route.page === 'playlist' && route.id === playlist.id && 'is-active'
+                )}
+                onClick={() => navigate({ page: 'playlist', id: playlist.id, title: playlist.name })}
+              >
+                <Cover
+                  src={playlist.songs[0]?.picUrl || playlist.songs[0]?.album?.picUrl}
+                  alt={playlist.name}
+                  seed={playlist.id}
+                  className="apple-playlist-cover"
+                  iconSize={11}
+                />
+                <span>{playlist.name}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="apple-group-label">视频</div>
+          <nav className="apple-nav">
+            {videoEntries.map((item) => {
+              const Icon = item.icon
+              return (
+                <button
+                  key={item.key}
+                  className={cn('apple-nav-item', navActive(item) && 'is-active')}
+                  onClick={() => navigate({ page: item.page })}
+                >
+                  <Icon size={15} />
+                  <span>{item.label}</span>
+                </button>
+              )
+            })}
+          </nav>
         </div>
+
+        <div className="sidebar-user apple-user">
+          <UserAvatar />
+          <div className="user-meta">
+            <InlineUserName value={username} variant="bar" onSave={setUsername} />
+            <small>多源音源 · 自动缓存</small>
+          </div>
+          <button
+            className={cn('icon-btn', route.page === 'settings' && 'is-on')}
+            onClick={() => navigate({ page: 'settings' })}
+            aria-label="设置"
+            title="设置"
+          >
+            <SettingsIcon size={16} />
+          </button>
+        </div>
+
+        {creating && <CreatePlaylistDialog onClose={() => setCreating(false)} />}
       </aside>
     )
   }
@@ -493,27 +598,19 @@ export default function Sidebar() {
 
         <div className="nav-section-label">看视频</div>
         <nav className="nav-list">
-          <button
-            className={cn('nav-item', isActive('bilibili') && 'is-active')}
-            onClick={() => navigate({ page: 'bilibili' })}
-          >
-            <PlayCircle size={18} color="#00A1D6" />
-            <span>B 站</span>
-          </button>
-          <button
-            className={cn('nav-item', isActive('douyin') && 'is-active')}
-            onClick={() => navigate({ page: 'douyin' })}
-          >
-            <Music2 size={18} color="#FE2C55" />
-            <span>抖音</span>
-          </button>
-          <button
-            className={cn('nav-item', isActive('youtube') && 'is-active')}
-            onClick={() => navigate({ page: 'youtube' })}
-          >
-            <Youtube size={18} color="#FF0000" />
-            <span>YouTube</span>
-          </button>
+          {videoEntries.map((item) => {
+            const Icon = item.icon
+            return (
+              <button
+                key={item.key}
+                className={cn('nav-item', navActive(item) && 'is-active')}
+                onClick={() => navigate({ page: item.page })}
+              >
+                <Icon size={18} color={item.color} />
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
         </nav>
 
         <div className="nav-section-label">我的音乐</div>

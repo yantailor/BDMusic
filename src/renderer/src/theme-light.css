@@ -36,6 +36,9 @@ html[data-theme="light"] {
   --warm-text-soft: #8a5200;
   --ok-text: #0a7a44;
   --danger-text: #c0334a;
+  /* 正在播放指示条：白底上压深一档的绿色，避免发飘 */
+  --beat-bar: #159a55;
+  --beat-bar-idle: rgba(21, 154, 85, 0.42);
 }
 
 html[data-theme="light"] body {

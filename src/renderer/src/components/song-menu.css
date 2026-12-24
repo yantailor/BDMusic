@@ -1,0 +1,407 @@
+/* ==========================================================================
+   歌曲右键菜单 + 歌曲信息面板
+   参照 Apple Music 的单曲菜单：纯文本行、分组发丝线、右箭头二级入口。
+   颜色全部走主题变量，深浅色 / 拟物三套主题各有一段材质微调。
+   ========================================================================== */
+
+.ctx-menu {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 188px;
+  max-width: 300px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(24, 36, 70, 0.97), rgba(10, 18, 42, 0.97));
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(20px) saturate(1.5);
+  font-size: 12.5px;
+  -webkit-app-region: no-drag;
+  animation: ctx-menu-in 0.12s ease-out;
+}
+
+.ctx-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.ctx-menu-label {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ctx-menu-hint {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted-2);
+}
+
+.ctx-menu-check,
+.ctx-menu-arrow {
+  flex: none;
+  opacity: 0.7;
+}
+
+.ctx-menu-item.is-active {
+  color: #fff;
+  background: rgba(var(--overlay-rgb), 0.1);
+}
+
+.ctx-menu-item.is-active .ctx-menu-hint {
+  color: rgba(205, 220, 255, 0.7);
+}
+
+.ctx-menu-item.is-danger {
+  color: #ffa8b4;
+}
+
+.ctx-menu-item.is-danger.is-active {
+  color: #ff8b9a;
+  background: rgba(255, 92, 92, 0.16);
+}
+
+.ctx-menu-item.is-disabled {
+  color: var(--muted-2);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.ctx-menu-item.is-disabled.is-active {
+  color: var(--muted-2);
+  background: transparent;
+}
+
+.ctx-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-soft);
+}
+
+/* 二级菜单：贴着根菜单向右展开，右侧空间不足时由 JS 加上 is-flipped 翻到左边 */
+.ctx-submenu {
+  position: absolute;
+  left: calc(100% + 4px);
+  min-width: 168px;
+  max-width: 260px;
+  max-height: min(320px, calc(100vh - 32px));
+  overflow-y: auto;
+  z-index: 71;
+}
+
+.ctx-submenu.is-flipped {
+  left: auto;
+  right: calc(100% + 4px);
+}
+
+.ctx-submenu .ctx-menu-item.is-active {
+  color: #fff;
+  background: rgba(var(--overlay-rgb), 0.1);
+}
+
+@keyframes ctx-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* ---------- 浅色主题 · 晨雾蓝 ---------- */
+
+html[data-theme="light"] .ctx-menu {
+  background: rgba(255, 255, 255, 0.97);
+  box-shadow: 0 14px 38px rgba(24, 46, 92, 0.18);
+}
+
+html[data-theme="light"] .ctx-menu-item {
+  color: var(--text);
+  opacity: 0.92;
+}
+
+html[data-theme="light"] .ctx-menu-item.is-active {
+  color: var(--text);
+  background: rgba(23, 43, 84, 0.07);
+  opacity: 1;
+}
+
+html[data-theme="light"] .ctx-menu-item.is-active .ctx-menu-hint {
+  color: var(--muted);
+}
+
+html[data-theme="light"] .ctx-menu-item.is-danger {
+  color: var(--red);
+}
+
+html[data-theme="light"] .ctx-menu-item.is-danger.is-active {
+  color: #c0334a;
+  background: rgba(214, 69, 93, 0.1);
+}
+
+html[data-theme="light"] .ctx-menu-item.is-disabled {
+  opacity: 0.45;
+}
+
+html[data-theme="light"] .ctx-menu-sep {
+  background: rgba(30, 64, 120, 0.1);
+}
+
+/* ---------- 拟物主题 · 浅色桌面 ---------- */
+
+html[data-theme="skeuo"] .ctx-menu {
+  border-radius: 10px;
+  border-color: var(--sk-hairline);
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: var(--sk-shadow-2);
+  backdrop-filter: var(--sk-blur);
+}
+
+html[data-theme="skeuo"] .ctx-menu-item {
+  border-radius: 6px;
+  color: #3c3c43;
+  font-size: 13px;
+}
+
+html[data-theme="skeuo"] .ctx-menu-item.is-active {
+  color: #1d1d1f;
+  background: rgba(0, 0, 0, 0.055);
+}
+
+html[data-theme="skeuo"] .ctx-menu-item.is-active .ctx-menu-hint {
+  color: var(--muted);
+}
+
+html[data-theme="skeuo"] .ctx-menu-item.is-danger {
+  color: #d0021b;
+}
+
+html[data-theme="skeuo"] .ctx-menu-item.is-danger.is-active {
+  color: #b00016;
+  background: rgba(255, 59, 48, 0.1);
+}
+
+html[data-theme="skeuo"] .ctx-menu-item.is-disabled {
+  opacity: 0.42;
+}
+
+html[data-theme="skeuo"] .ctx-menu-sep {
+  background: var(--sk-hairline-soft);
+}
+
+/* ---------- 歌曲信息面板 ---------- */
+
+.song-info-panel {
+  position: fixed;
+  z-index: 70;
+  width: 320px;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, rgba(20, 33, 66, 0.98), rgba(8, 17, 40, 0.98));
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-app-region: no-drag;
+  animation: ctx-menu-in 0.14s ease-out;
+}
+
+.song-info-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.song-info-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.song-info-title strong {
+  font-size: 13px;
+}
+
+.song-info-title span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.song-info-close {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.song-info-close:hover {
+  background: var(--panel-hover);
+  color: var(--text);
+}
+
+.song-info-main {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.song-info-cover {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  border-radius: 10px;
+}
+
+.song-info-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.song-info-meta strong {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.song-info-meta .link,
+.song-info-meta span {
+  text-align: left;
+}
+
+.song-info-artists {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  font-size: 11.5px;
+}
+
+.song-info-artists .slash {
+  color: var(--muted-2);
+}
+
+.song-info-rows {
+  display: flex;
+  flex-direction: column;
+  margin-top: 12px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line-soft);
+}
+
+.song-info-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.song-info-row + .song-info-row {
+  border-top: 1px solid var(--line-soft);
+}
+
+.song-info-row strong {
+  font-weight: 500;
+  color: var(--text);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.song-info-badge {
+  padding: 1px 7px;
+  border-radius: 7px;
+  font-size: 10px;
+  color: var(--ok-text);
+  background: rgba(30, 215, 96, 0.14);
+  border: 1px solid rgba(30, 215, 96, 0.3);
+}
+
+.song-info-note {
+  margin: 10px 2px 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--warm-text);
+}
+
+html[data-theme="light"] .song-info-panel {
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow: 0 14px 38px rgba(24, 46, 92, 0.18);
+}
+
+html[data-theme="light"] .song-info-row strong {
+  color: var(--text);
+}
+
+html[data-theme="light"] .song-info-badge {
+  color: #0a7a44;
+  background: rgba(31, 191, 107, 0.12);
+  border-color: rgba(31, 191, 107, 0.3);
+}
+
+html[data-theme="skeuo"] .song-info-panel {
+  border-radius: 12px;
+  border-color: var(--sk-hairline);
+  background: #ffffff;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.16);
+  backdrop-filter: none;
+}
+
+html[data-theme="skeuo"] .song-info-title strong {
+  color: #1d1d1f;
+}
+
+html[data-theme="skeuo"] .song-info-meta strong {
+  color: #1d1d1f;
+}
+
+html[data-theme="skeuo"] .song-info-rows {
+  background: #f5f5f7;
+  border-color: var(--sk-hairline-soft);
+}
+
+html[data-theme="skeuo"] .song-info-row + .song-info-row {
+  border-top-color: var(--sk-hairline-soft);
+}
+
+html[data-theme="skeuo"] .song-info-row strong {
+  color: #1d1d1f;
+}
+
+html[data-theme="skeuo"] .song-info-badge {
+  color: #1a8f3c;
+  background: rgba(52, 199, 89, 0.12);
+  border-color: rgba(52, 199, 89, 0.28);
+}
+
+html[data-theme="skeuo"] .song-info-note {
+  color: #b25000;
+}

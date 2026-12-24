@@ -1,4 +1,4 @@
-import { CalendarDays, Disc3, ListPlus, Music2, Play, Star, UserRound } from 'lucide-react'
+import { CalendarDays, Disc3, ListPlus, Music2, Play, Star, UserRound, UserRoundCheck } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { playAllWithQueueFill, playArtistById } from '../actions'
 import { AlbumCard, EmptyState, NoCopyright, PageLoading } from '../components/Cards'
@@ -34,6 +34,8 @@ function classifyAlbumFilter(a: AlbumSummary): AlbumFilter {
 export default function ArtistPage() {
   const route = useAppStore((state) => state.navStack[state.navIndex])
   const navigate = useAppStore((state) => state.navigate)
+  const artistFollows = useAppStore((state) => state.artistFollows)
+  const toggleArtistFollow = useAppStore((state) => state.toggleArtistFollow)
   const id = route.id || ''
   const [data, setData] = useState<ArtistPageData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -127,6 +129,9 @@ export default function ArtistPage() {
   const artistBackdrop = coverCacheUrl(artist?.picUrl)
   /** 歌曲总数：优先用歌曲接口返回的总数（更贴近真实可翻页数量） */
   const songsCount = songsTotal || artist?.musicSize || data?.songs?.length || 0
+  const followed = artistFollows.some(
+    (item) => (id ? item.id === id : item.name.toLowerCase() === name.toLowerCase())
+  )
 
   /** 拉取一页歌曲；reset 表示从第一页重新开始（切换歌手 / 重试） */
   const loadSongsPage = async (reset = false): Promise<void> => {
@@ -291,6 +296,16 @@ export default function ArtistPage() {
               >
                 <Play size={16} fill="currentColor" />
                 播放热门歌曲
+              </button>
+              <button
+                className={cn('ghost-btn artist-follow-btn', followed && 'is-followed')}
+                aria-pressed={followed}
+                onClick={() =>
+                  toggleArtistFollow({ id: artist?.id || id || undefined, name, picUrl: artist?.picUrl })
+                }
+              >
+                {followed ? <UserRoundCheck size={16} /> : <UserRound size={16} />}
+                {followed ? '已关注' : '关注'}
               </button>
               {available && (
                 <button className="ghost-btn" onClick={() => navigate({ page: 'search', keyword: name })}>

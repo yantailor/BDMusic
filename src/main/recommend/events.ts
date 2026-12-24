@@ -20,11 +20,12 @@ const EVENT_TYPES: RecommendEventType[] = [
   'skip',
   'like',
   'dislike',
+  'dislike_undo',
   'add_to_playlist',
   'search_click'
 ]
 
-/** 画像与共现都带权：喜欢 > 完播 > 播放 > 跳过；「不喜欢」是强负向 */
+/** 画像与共现都带权：喜欢 > 完播 > 播放 > 跳过；「不喜欢」是强负向，撤销本身不占权重 */
 export function eventWeight(type: RecommendEventType): number {
   switch (type) {
     case 'like':
@@ -44,6 +45,24 @@ export function eventWeight(type: RecommendEventType): number {
     default:
       return 0
   }
+}
+
+/**
+ * 已经被撤销的「不喜欢」曲目：每首歌只看最近一次 dislike / dislike_undo。
+ * 撤销后这条 dislike 既不进负向画像，也不计入曲目与歌手的 dislikes 统计，
+ * 相当于把这次负反馈整体回滚。
+ */
+function undoneDislikeTracks(source: RecommendEvent[] = events): Set<string> {
+  const decided = new Set<string>()
+  const undone = new Set<string>()
+  for (let index = source.length - 1; index >= 0; index -= 1) {
+    const event = source[index]
+    if (event.event_type !== 'dislike' && event.event_type !== 'dislike_undo') continue
+    if (decided.has(event.track_id)) continue
+    decided.add(event.track_id)
+    if (event.event_type === 'dislike_undo') undone.add(event.track_id)
+  }
+  return undone
 }
 
 let events: RecommendEvent[] = []
@@ -135,6 +154,7 @@ export function computeAggregates(): EventAggregates {
   const artistStats: Record<string, ArtistPlayStat> = {}
   let totalCompletes = 0
   let totalPlays = 0
+  const undone = undoneDislikeTracks()
 
   const trackOf = (id: string): TrackPlayStat => {
     const existing = trackStats[id]
@@ -188,8 +208,11 @@ export function computeAggregates(): EventAggregates {
       track.likes += 1
       if (artist) artist.likes += 1
     } else if (event.event_type === 'dislike') {
-      track.dislikes += 1
-      if (artist) artist.dislikes += 1
+      // 撤销过的「不喜欢」不再计入曲目 / 歌手的负向统计
+      if (!undone.has(event.track_id)) {
+        track.dislikes += 1
+        if (artist) artist.dislikes += 1
+      }
     }
     if (isPlayback) {
       if (event.timestamp > track.lastPlayedAt) {
@@ -198,7 +221,10 @@ export function computeAggregates(): EventAggregates {
       }
       if (artist && event.timestamp > artist.lastPlayedAt) artist.lastPlayedAt = event.timestamp
     }
-    if (artist) artist.score += eventWeight(event.event_type)
+    if (artist) {
+      const revoked = event.event_type === 'dislike' && undone.has(event.track_id)
+      if (!revoked) artist.score += eventWeight(event.event_type)
+    }
   }
 
   return { trackStats, artistStats, totalCompletes, totalPlays }
@@ -270,16 +296,20 @@ export function skipStreak(): number {
   return streak
 }
 
-/** 被「不喜欢」的曲目（按时间倒序，可指定只看某个时间点之后的事件） */
+/**
+ * 被「不喜欢」的曲目（按时间倒序，可指定只看某个时间点之后的事件）。
+ * 每首歌只认最近一次 dislike / dislike_undo：撤销之后即使还有更早的 dislike 也不再排除。
+ */
 export function dislikedTrackIds(since = 0): string[] {
-  const seen = new Set<string>()
+  const decided = new Set<string>()
   const output: string[] = []
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index]
+    if (event.event_type !== 'dislike' && event.event_type !== 'dislike_undo') continue
+    if (decided.has(event.track_id)) continue
+    decided.add(event.track_id)
     if (event.event_type !== 'dislike') continue
     if (event.timestamp < since) continue
-    if (seen.has(event.track_id)) continue
-    seen.add(event.track_id)
     output.push(event.track_id)
   }
   return output

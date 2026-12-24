@@ -97,7 +97,7 @@ export default function TopBar() {
         >
           <ChevronRight size={19} />
         </button>
-        <div className="searchbox">
+        <div className="searchbox" onClick={() => inputRef.current?.focus()}>
           <Search size={16} className="searchbox-icon" />
           <input
             ref={inputRef}
@@ -108,7 +108,7 @@ export default function TopBar() {
               if (event.key === 'Enter') submit()
             }}
           />
-          <kbd>Ctrl K</kbd>
+          <kbd>Ctrl F</kbd>
         </div>
       </div>
 
@@ -135,7 +135,7 @@ export default function TopBar() {
           <button
             className={cn('theme-option', theme === 'skeuo' && 'is-active')}
             onClick={() => setTheme('skeuo')}
-            title="Apple Music 风格 · 拟物主题"
+            title="BD Music 浅色 · 拟物主题"
             aria-pressed={theme === 'skeuo'}
           >
             <Gem size={13} />

@@ -1,4 +1,5 @@
 import { computeAggregates, dislikedTrackIds as dislikeEventIds, recentPlayedTrackIds } from './events'
+import { collectionTrackWeights } from './collections'
 import { averageVectors, composeVector, getFeature } from './features'
 import { createDebouncedWriter, readJson, writeJson } from './persist'
 import type { BlockVector, RecommendProfile } from './types'
@@ -87,14 +88,21 @@ export function knownArtistNames(): Set<string> {
 }
 
 function longTermWeights(): Array<{ id: string; weight: number }> {
-  const output: Array<{ id: string; weight: number }> = []
+  const weights = new Map<string, number>()
   for (const [id, stat] of Object.entries(profile.trackStats)) {
     // 「不喜欢」是强负向：权重直接压到 0 以下，不参与正向画像
     const weight = stat.likes * 1 + stat.completes * 0.8 + stat.plays * 0.5 - stat.skips * 0.15 - stat.dislikes * 2
     if (weight <= 0) continue
-    output.push({ id, weight })
+    weights.set(id, weight)
   }
-  return output.sort((a, b) => b.weight - a.weight).slice(0, LONG_TERM_TRACKS)
+  // 收藏专辑的曲目：低于单曲喜欢（like = 1），已有行为权重的曲目取较大值，不重复叠加
+  for (const [id, weight] of collectionTrackWeights()) {
+    if (!weights.has(id)) weights.set(id, weight)
+  }
+  return [...weights.entries()]
+    .map(([id, weight]) => ({ id, weight }))
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, LONG_TERM_TRACKS)
 }
 
 function vectorFor(trackId: string): BlockVector {

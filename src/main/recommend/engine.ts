@@ -46,6 +46,11 @@ import {
 } from './profile'
 import { noteBatch, planNextBatch } from './radio'
 import {
+  applyCollectionSignals,
+  artistAffinity,
+  collectionSeedTrackIds
+} from './collections'
+import {
   buildRecallContext,
   recallArtistExpansion,
   recallCooccurrence,
@@ -331,8 +336,27 @@ function rankContext(config: ReturnType<typeof getConfig>, ctx: ReturnType<typeo
     knownArtists: knownArtistNames(),
     vectorOf: (trackId: string) => ctx.trackVectors.get(trackId) || cachedVector(trackId),
     negativeVector: negativeVector(),
-    dislikedArtists: dislikedArtists()
+    dislikedArtists: dislikedArtists(),
+    artistAffinity: (artistName: string) => artistAffinity(artistName)
   }
+}
+
+/**
+ * 收藏信号接入：每次请求都用渲染层带来的当前收藏集合刷新，
+ * 集合有变化就整体重算画像（取消收藏后权重同样被减掉）。
+ * 什么都没收藏时 applyCollectionSignals 不会产生任何权重，冷启动路径与原来一致。
+ */
+function syncCollections(profile: TasteProfile | null | undefined): void {
+  const changed = applyCollectionSignals(profile)
+  if (profileDirty || changed) {
+    profileDirty = false
+    recomputeProfile()
+  }
+}
+
+/** 收藏专辑中的曲目作为额外的 i2i 种子（只取曲库里真实存在的） */
+function collectionSeeds(): string[] {
+  return collectionSeedTrackIds().filter((id) => Boolean(getSong(id)))
 }
 
 function evaluateTracks(
@@ -429,10 +453,7 @@ export async function recommend(
   limit = 20
 ): Promise<RecommendResult> {
   await initRecommendEngine()
-  if (profileDirty) {
-    profileDirty = false
-    recomputeProfile()
-  }
+  syncCollections(profile)
   if (page <= 1) served.clear()
 
   const config = getConfig()
@@ -443,6 +464,7 @@ export async function recommend(
     const merged = [
       ...(profile?.currentId ? [profile.currentId] : []),
       ...recentSeedTrackIds(4),
+      ...collectionSeeds(),
       ...(profile?.recentIds || []).slice(0, 4)
     ]
     return [...new Set(merged)].filter((id) => Boolean(getSong(id))).slice(0, 4)
@@ -466,7 +488,8 @@ export async function recommend(
         .map(([id]) => id)
     )
     const candidates = mergeCandidates([
-      recallI2i(ctx, seeds, exclude, config.limits.i2i),
+      // 收藏专辑的曲目排在行为种子之后：权重更低，只在「风格来源」上补一档
+      recallI2i(ctx, [...seeds, ...collectionSeeds().slice(0, 2)], exclude, config.limits.i2i),
       recallCooccurrence(ctx, seeds, profile?.recentIds || [], new Set([...exclude, ...completedIds]), config.limits.cooccurrence),
       artist,
       recallMood(ctx, localProfile.shortVector, exclude, config.limits.mood),
@@ -511,10 +534,7 @@ export async function recommend(
  */
 export async function radio(profile: TasteProfile | null | undefined): Promise<RecommendResult> {
   await initRecommendEngine()
-  if (profileDirty) {
-    profileDirty = false
-    recomputeProfile()
-  }
+  syncCollections(profile)
   const config = getConfig()
   const category = getProfile()
   const ctx = buildRecallContext()
@@ -551,7 +571,7 @@ export async function radio(profile: TasteProfile | null | undefined): Promise<R
       Promise.resolve(recallCooccurrence(ctx, seeds, profile?.recentIds || [], exclude, 6))
     ])
     const candidates = mergeCandidates([
-      recallI2i(ctx, seeds, exclude, 12),
+      recallI2i(ctx, [...seeds, ...collectionSeeds().slice(0, 2)], exclude, 12),
       recallMood(ctx, category.shortVector, exclude, 12),
       cooc,
       artist

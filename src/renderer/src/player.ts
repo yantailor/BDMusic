@@ -11,10 +11,7 @@ import {
 import { buildTasteProfile, getCurrentSong, useAppStore } from './store'
 import type { MediaCommand, Song } from './types'
 import { parseLrc } from './utils'
-
-const audio = new Audio()
-audio.preload = 'auto'
-audio.volume = useAppStore.getState().volume
+import { attachAnalyser, hasAnalyser, releaseAnalyser } from './visualizer'
 
 /** 候选音源从设置 src 到可以播放的最长等待时间 */
 const READY_TIMEOUT = 15000
@@ -28,6 +25,14 @@ let initialized = false
 /** 用户期望的播放状态：切歌后音频就绪时据此决定是否自动播放 */
 let desiredPlaying = false
 const prefetching = new Set<string>()
+
+/**
+ * 每个音源 origin 的 CORS 能力。能带 crossOrigin=anonymous 打开的音源才能接
+ * AnalyserNode 取频谱；取不到就退回普通请求继续播放，指示条改用预设节奏。
+ */
+const corsSupport = new Map<string, boolean>()
+/** 最近一次成功加载是否带 crossOrigin=anonymous（决定这次能不能接频谱） */
+let analyserSafeLoad = false
 
 type Candidate = {
   url: string
@@ -57,6 +62,42 @@ function store(): ReturnType<typeof useAppStore.getState> {
   return useAppStore.getState()
 }
 
+/** 创建音频元素并挂好事件监听；接进 Web Audio 后切歌复用同一个元素，节点不会越切越多 */
+function createAudio(): HTMLAudioElement {
+  const element = new Audio()
+  element.preload = 'auto'
+  element.volume = useAppStore.getState().volume
+  element.addEventListener('timeupdate', () => {
+    if (element !== audio) return
+    const state = store()
+    state.setProgress(element.currentTime * 1000)
+    if (Number.isFinite(element.duration) && element.duration > 0) {
+      state.setDuration(element.duration * 1000)
+    }
+    updatePlaybackProgress(element.currentTime * 1000, element.duration * 1000)
+  })
+  element.addEventListener('play', () => {
+    if (element === audio) store().setPlaying(true)
+  })
+  element.addEventListener('pause', () => {
+    if (element === audio && !element.ended) store().setPlaying(false)
+  })
+  element.addEventListener('ended', () => {
+    if (element !== audio) return
+    finishTrackSession('ended')
+    advance(false)
+  })
+  element.addEventListener('error', () => {
+    // 空 src 的 error 来自 releaseAudio / 切歌释放，不算断流
+    if (element !== audio || !element.src) return
+    void handleStreamError()
+  })
+  return element
+}
+
+/** 播放器当前在用的音频元素；接了频谱后只能装 CORS 干净的音频，必要时整体换新 */
+let audio = createAudio()
+
 /** 立即释放上一首的音频，保证界面和声音同步切换 */
 function releaseAudio(): void {
   try {
@@ -68,32 +109,88 @@ function releaseAudio(): void {
   }
 }
 
-/** 等待音频真正可以播放，超时或出错返回 false */
-function waitUntilReady(url: string): Promise<boolean> {
+/**
+ * 换一个全新的音频元素。
+ * 已经接进 Web Audio 的 <audio> 只能继续播放 CORS 干净的音频，遇到取不到频谱的音源
+ * Web Audio 会把这个元素的声音静音；这时换元素比冒静音的险更稳，旧节点也一并回收。
+ */
+function rebuildAudio(): void {
+  const previous = audio
+  releaseAnalyser()
+  audio = createAudio()
+  try {
+    previous.pause()
+    previous.removeAttribute('src')
+    previous.load()
+  } catch {
+    /* 释放失败不影响新元素 */
+  }
+}
+
+function originOf(url: string): string | null {
+  try {
+    return new URL(url).origin
+  } catch {
+    return null
+  }
+}
+
+/** 单次装载：anonymous 为 true 时按 CORS 请求，能拿到频谱分析权限 */
+function loadOnce(url: string, anonymous: boolean): Promise<boolean> {
+  const element = audio
   return new Promise((resolve) => {
     let settled = false
     const finish = (ok: boolean): void => {
       if (settled) return
       settled = true
-      audio.removeEventListener('canplay', onCanPlay)
-      audio.removeEventListener('error', onError)
+      element.removeEventListener('canplay', onCanPlay)
+      element.removeEventListener('error', onError)
       clearTimeout(timer)
       resolve(ok)
     }
     const onCanPlay = (): void => finish(true)
     const onError = (): void => {
       // 释放上一首时清空 src 可能抛出 error，这里只认当前这一首的错误
-      if (!audio.error || audio.src !== expected) return
+      if (element.src !== expected) return
+      if (!element.error && element.networkState !== HTMLMediaElement.NETWORK_NO_SOURCE) return
       finish(false)
     }
     const timer = setTimeout(() => finish(false), READY_TIMEOUT)
 
-    audio.src = url
-    const expected = audio.src
-    audio.addEventListener('canplay', onCanPlay)
-    audio.addEventListener('error', onError)
-    audio.load()
+    if (anonymous) element.crossOrigin = 'anonymous'
+    else element.removeAttribute('crossorigin')
+    element.src = url
+    const expected = element.src
+    element.addEventListener('canplay', onCanPlay)
+    element.addEventListener('error', onError)
+    element.load()
   })
+}
+
+/**
+ * 等待音频真正可以播放，超时或出错返回 false。
+ * 先按 CORS 请求试一次：成功就记住这个 origin 可以接频谱分析；失败则退回普通请求，
+ * 保证跨域音源照样能播（只是指示条改用预设节奏）。
+ */
+async function waitUntilReady(url: string): Promise<boolean> {
+  const origin = originOf(url)
+  const known = origin ? corsSupport.get(origin) : undefined
+
+  // 已知取不到频谱的地址：已经接了 Web Audio 的元素先换掉，避免加载后被静音
+  if (known === false && hasAnalyser()) rebuildAudio()
+
+  if (known !== false) {
+    if (await loadOnce(url, true)) {
+      if (origin) corsSupport.set(origin, true)
+      analyserSafeLoad = true
+      return true
+    }
+    if (origin) corsSupport.set(origin, false)
+    if (hasAnalyser()) rebuildAudio()
+  }
+
+  analyserSafeLoad = false
+  return loadOnce(url, false)
 }
 
 /** 候选声明的试听秒数优先，没声明时用解析结果的兜底值 */
@@ -116,6 +213,8 @@ async function startCandidate(
 ): Promise<boolean> {
   const ready = await waitUntilReady(candidate.url)
   if (seq !== loadSeq || !ready) return false
+  // 这次音源是带 CORS 拿到的，才能接 AnalyzerNode 取真实频谱
+  if (analyserSafeLoad) attachAnalyser(audio)
 
   songFailures.delete(song.id)
   streamFailures.delete(song.id)
@@ -653,6 +752,38 @@ export function startRadio(): void {
     })
 }
 
+/**
+ * 用指定歌曲起一个私人电台：这首歌的歌手进种子，曲目本身作为 i2i 出发点，
+ * 生成的队列把这支歌放到第一位，让「创建电台」立刻从这首歌开始播。
+ */
+export function startRadioFromSong(song: Song): void {
+  const state = store()
+  const profile = buildTasteProfile(state)
+  const seedArtists = song.artists.map((artist) => artist.name).filter(Boolean)
+  profile.currentId = song.id
+  profile.seeds = [...new Set([...seedArtists, ...profile.seeds])].slice(0, 6)
+  // 种子曲目不该被自己的排除列表挡住
+  profile.excludeIds = profile.excludeIds.filter((id) => id !== song.id)
+  state.setRadioActive(true)
+  state.showToast('正在用这首歌生成电台…')
+  void api()
+    .getRadio(profile)
+    .then((result) => {
+      if (!result.songs.length) {
+        store().setRadioActive(false)
+        store().showToast('这首歌暂时没有生成电台，请稍后再试')
+        return
+      }
+      const songs = result.songs.some((item) => item.id === song.id) ? result.songs : [song, ...result.songs]
+      store().setQueue(songs, 0)
+      store().showToast(`私人电台已开始 · ${result.reason}`)
+    })
+    .catch(() => {
+      store().setRadioActive(false)
+      store().showToast('电台获取失败，请检查网络')
+    })
+}
+
 export function refreshRadio(): void {
   const state = store()
   const profile = buildTasteProfile(state)
@@ -715,28 +846,6 @@ export function initPlayer(): void {
   initialized = true
 
   initMediaSession()
-
-  audio.addEventListener('timeupdate', () => {
-    const state = store()
-    state.setProgress(audio.currentTime * 1000)
-    if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      state.setDuration(audio.duration * 1000)
-    }
-    updatePlaybackProgress(audio.currentTime * 1000, audio.duration * 1000)
-  })
-  audio.addEventListener('play', () => store().setPlaying(true))
-  audio.addEventListener('pause', () => {
-    if (!audio.ended) store().setPlaying(false)
-  })
-  audio.addEventListener('ended', () => {
-    finishTrackSession('ended')
-    advance(false)
-  })
-  audio.addEventListener('error', () => {
-    // 空 src 的 error 来自 releaseAudio / 切歌释放，不算断流
-    if (!audio.src) return
-    void handleStreamError()
-  })
 
   useAppStore.subscribe(
     (state) => state.loadToken,

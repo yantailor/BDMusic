@@ -14,8 +14,10 @@ import { advance, previous, seek, togglePlay } from '../player'
 import { useAppStore } from '../store'
 import type { LyricLine } from '../types'
 import { cn, coverCacheUrl, formatTime } from '../utils'
+import BeatBars from './BeatBars'
 import Cover from './Cover'
 import Slider from './Slider'
+import { SongMenuLayer, useSongMenu } from './SongMenu'
 
 function activeLyricIndex(lines: LyricLine[], progress: number): number {
   let index = -1
@@ -106,6 +108,7 @@ export default function NowPlaying() {
   const setShowNowPlaying = useAppStore((state) => state.setShowNowPlaying)
   const setShowQueue = useAppStore((state) => state.setShowQueue)
   const navigate = useAppStore((state) => state.navigate)
+  const songMenu = useSongMenu()
 
   useEffect(() => {
     if (!show) return
@@ -155,7 +158,7 @@ export default function NowPlaying() {
         </header>
 
         <div className="np-body">
-          <div className="np-left">
+          <div className="np-left" onContextMenu={(event) => song && songMenu.open(song, event)}>
             <div className={cn('np-disc', isPlaying && !isLoading && 'is-playing')}>
               {cover ? (
                 <Cover src={cover} alt={song?.name || ''} seed={song?.id} className="np-cover" iconSize={40} />
@@ -171,7 +174,10 @@ export default function NowPlaying() {
               )}
             </div>
             <div className="np-track-swap" key={song?.id || 'empty'}>
-              <h1 className="np-song-title">{song?.name || '选择一首歌'}</h1>
+              <div className="np-song-title-row">
+                {song && <BeatBars playing={isPlaying && !isLoading} bars={5} className="np-beat" />}
+                <h1 className="np-song-title">{song?.name || '选择一首歌'}</h1>
+              </div>
               <div className="np-song-artists">
                 {!song
                   ? '—'
@@ -266,6 +272,7 @@ export default function NowPlaying() {
           </div>
         </footer>
       </div>
+      <SongMenuLayer api={songMenu} />
     </div>
   )
 }

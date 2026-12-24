@@ -1,4 +1,4 @@
-import { Component, useEffect, useRef, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import PlayerBar from './components/PlayerBar'
 import QueueDrawer from './components/QueueDrawer'
 import Sidebar from './components/Sidebar'
@@ -11,7 +11,7 @@ import { initPlayer, runMediaCommand } from './player'
 import { openSharedSong } from './actions'
 import { initThumbnailCover } from './thumbnail'
 import { SHORTCUT_DEFS, isCapturingShortcut, matchCombo } from './shortcuts'
-import { useAppStore } from './store'
+import { useAppStore, type PageName } from './store'
 import HomePage from './pages/Home'
 import ForYouPage from './pages/ForYou'
 import RadioPage from './pages/Radio'
@@ -59,6 +59,8 @@ function PersistLibrary() {
   const hydrated = useAppStore((state) => state.hydrated)
   const likes = useAppStore((state) => state.likes)
   const playlists = useAppStore((state) => state.playlists)
+  const albumLikes = useAppStore((state) => state.albumLikes)
+  const artistFollows = useAppStore((state) => state.artistFollows)
   const history = useAppStore((state) => state.history)
   const stats = useAppStore((state) => state.stats)
   const theme = useAppStore((state) => state.theme)
@@ -72,7 +74,7 @@ function PersistLibrary() {
     if (!hydrated) return
     const timer = setTimeout(() => {
       void window.bdMusic
-        .saveLibrary({ version: 1, likes, playlists, history, stats, theme, username, avatar })
+        .saveLibrary({ version: 1, likes, playlists, albumLikes, artistFollows, history, stats, theme, username, avatar })
         .then(
           () => {
             saveErrorNotified.current = false
@@ -85,7 +87,7 @@ function PersistLibrary() {
         )
     }, 500)
     return () => clearTimeout(timer)
-  }, [hydrated, likes, playlists, history, stats, theme, username, avatar, showToast])
+  }, [hydrated, likes, playlists, albumLikes, artistFollows, history, stats, theme, username, avatar, showToast])
 
   return null
 }
@@ -118,14 +120,45 @@ function RouteView() {
     case 'settings':
       return <SettingsPage />
     case 'bilibili':
-      return <BilibiliPage />
     case 'douyin':
-      return <DouyinPage />
     case 'youtube':
-      return <YoutubePage />
+      // 内嵌站点常驻在 WebviewStack 里，这里不渲染，避免切换时卸载重建
+      return null
     default:
       return <HomePage />
   }
+}
+
+type WebviewKey = 'bilibili' | 'douyin' | 'youtube'
+
+const WEBVIEW_PAGES: Array<{ key: WebviewKey; render: (active: boolean) => ReactNode }> = [
+  { key: 'bilibili', render: (active) => <BilibiliPage active={active} /> },
+  { key: 'douyin', render: (active) => <DouyinPage active={active} /> },
+  { key: 'youtube', render: (active) => <YoutubePage active={active} /> }
+]
+
+function webviewKeyOf(page: PageName): WebviewKey | null {
+  return page === 'bilibili' || page === 'douyin' || page === 'youtube' ? page : null
+}
+
+/** 三个内嵌站点常驻：切走只隐藏不卸载，切回时地址、滚动位置和播放进度都还在 */
+function WebviewStack({ active }: { active: WebviewKey | null }) {
+  // 首次进入某个站点才挂载它的 webview，之后一直留着，避免启动时三份页面一起加载
+  const [visited, setVisited] = useState<WebviewKey[]>([])
+  useEffect(() => {
+    if (!active) return
+    setVisited((prev) => (prev.includes(active) ? prev : [...prev, active]))
+  }, [active])
+
+  return (
+    <div className={active ? 'webview-stack is-active' : 'webview-stack'}>
+      {WEBVIEW_PAGES.filter((page) => visited.includes(page.key)).map((page) => (
+        <div key={page.key} className={page.key === active ? 'webview-slot is-active' : 'webview-slot'}>
+          {page.render(page.key === active)}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 export default function App() {
@@ -145,6 +178,7 @@ export default function App() {
   const currentSong = useAppStore((state) => state.queue[state.currentIndex])
   const photoBg = PHOTO_BACKGROUNDS[background]
   const contentRef = useRef<HTMLElement>(null)
+  const webviewKey = webviewKeyOf(route.page)
 
   useEffect(() => {
     initPlayer()
@@ -275,7 +309,8 @@ export default function App() {
     }
   }, [])
 
-  useEffect(() => {
+  // 切页时在绘制前回到顶部：常驻的内嵌页是绝对定位层，滚动残留会让它错位一帧
+  useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0 })
   }, [route.page, route.id, route.keyword, navIndex])
 
@@ -329,12 +364,15 @@ export default function App() {
         <TopBar />
         <main className="content" ref={contentRef}>
           <div className="content-glow" />
-          <div
-            className="route-view"
-            key={`${route.page}-${route.id || ''}-${route.keyword || ''}`}
-          >
-            <RouteView />
-          </div>
+          {webviewKey ? null : (
+            <div
+              className="route-view"
+              key={`${route.page}-${route.id || ''}-${route.keyword || ''}`}
+            >
+              <RouteView />
+            </div>
+          )}
+          <WebviewStack active={webviewKey} />
         </main>
         <PlayerBar />
         <NowPlaying />

@@ -30,6 +30,9 @@
   --warm-text-soft: #ffd9a8;
   --ok-text: #9ff5c0;
   --danger-text: #ff9aa8;
+  /* 正在播放指示条：深色主题用品牌绿 */
+  --beat-bar: #35e97b;
+  --beat-bar-idle: rgba(53, 233, 123, 0.45);
 }
 
 * {
@@ -1171,56 +1174,32 @@ a {
   color: rgba(var(--overlay-rgb), 0.36);
 }
 
-.eq {
+/* 正在播放的跳动波纹：一排圆角竖条，高度由真实音频频谱驱动（见 visualizer.ts） */
+.beat-bars {
   display: inline-flex;
   align-items: flex-end;
   justify-content: center;
   gap: 2px;
   width: 16px;
   height: 14px;
+  flex: none;
+  color: var(--beat-bar);
+  transition: color 0.2s ease;
 }
 
-.eq i {
+.beat-bars i {
   display: block;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--green);
-  animation: eq-bounce 0.9s ease-in-out infinite;
-}
-
-.eq i:nth-child(1) {
-  height: 45%;
-  animation-delay: -0.2s;
-}
-
-.eq i:nth-child(2) {
+  width: 2.5px;
   height: 100%;
-  animation-delay: -0.55s;
+  border-radius: 1.5px;
+  background: currentColor;
+  transform: scaleY(0.18);
+  transform-origin: 50% 100%;
+  will-change: transform;
 }
 
-.eq i:nth-child(3) {
-  height: 65%;
-  animation-delay: -0.35s;
-}
-
-.eq i:nth-child(4) {
-  height: 85%;
-  animation-delay: -0.75s;
-}
-
-.eq.is-paused i {
-  animation-play-state: paused;
-  background: rgba(30, 215, 96, 0.55);
-}
-
-@keyframes eq-bounce {
-  0%,
-  100% {
-    transform: scaleY(0.35);
-  }
-  50% {
-    transform: scaleY(1);
-  }
+.beat-bars.is-idle {
+  color: var(--beat-bar-idle);
 }
 
 .spin {
@@ -1963,11 +1942,8 @@ a {
   display: grid;
 }
 
-.song-row.is-current .eq {
-  display: none;
-}
-
-.song-row.is-current:hover .eq {
+/* 当前正在播放的那一行用跳动波纹占据序号位，鼠标悬停时让位给播放按钮 */
+.song-row:hover .song-index .beat-bars {
   display: none;
 }
 
@@ -2957,14 +2933,34 @@ a {
   white-space: pre-wrap;
 }
 
-/* ===== 内嵌视频站页（B 站 / YouTube）===== */
-/* 路由容器默认高度 auto，内嵌页需要撑满可视区，否则 webview 会被压成 0 高 */
-.content:has(.bili-page) {
+/* ===== 内嵌视频站页（B 站 / 抖音 / YouTube）===== */
+/* 三个站点常驻在这个定尺寸的栈里：只切可见性，不重建 webview，
+   切回时地址、滚动位置和播放进度都保留在各自页面里 */
+.content:has(> .webview-stack.is-active) {
   overflow: hidden;
 }
 
-.route-view:has(.bili-page) {
-  height: 100%;
+.webview-stack {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  visibility: hidden;
+}
+
+.webview-stack.is-active {
+  visibility: visible;
+}
+
+.webview-slot {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.webview-slot.is-active {
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .bili-page {
@@ -4409,15 +4405,36 @@ a {
   border: 3px solid rgba(var(--overlay-rgb), 0.07);
 }
 
-.np-song-title {
+/* 播放页歌名行：歌名左侧是正在播放的跳动波纹 */
+.np-song-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
   margin: 28px 0 7px;
+  max-width: 92%;
+}
+
+.np-song-title {
+  margin: 0;
   font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.3px;
-  max-width: 92%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.np-beat {
+  width: 22px;
+  height: 20px;
+  gap: 3px;
+}
+
+.np-beat i {
+  width: 4px;
+  border-radius: 2px;
 }
 
 .np-song-artists {
@@ -5062,6 +5079,11 @@ html[data-platform='darwin'] .topbar {
   min-width: 0;
 }
 
+/* 播放条左侧：歌名前的正在播放指示条 */
+.player-beat {
+  margin-right: 2px;
+}
+
 /* 播放条里的歌名 / 歌手名可点击跳转 */
 .player-link {
   min-width: 0;
@@ -5532,6 +5554,140 @@ html[data-platform='darwin'] .topbar {
 
 .sidebar-user .icon-btn {
   flex: none;
+}
+
+/* ---------- 喜欢页：歌曲 / 专辑 / 艺人 ---------- */
+
+.likes-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 20px;
+  padding-bottom: 2px;
+}
+
+.likes-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 15px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  color: var(--muted);
+  border: 1px solid transparent;
+  transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+}
+
+.likes-tab small {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.likes-tab:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.likes-tab.is-active {
+  color: var(--text);
+  background: var(--panel-strong);
+  border-color: var(--line);
+}
+
+.likes-shelf-title {
+  margin: 4px 0 16px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--text);
+}
+
+.likes-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 24px 18px;
+}
+
+.likes-grid-item {
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.likes-grid-cover-wrap {
+  position: relative;
+  margin-bottom: 9px;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 8px 22px rgba(0, 4, 16, 0.32);
+}
+
+.likes-grid-cover {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+}
+
+.likes-grid-item:hover .likes-grid-cover img {
+  transform: scale(1.04);
+}
+
+.likes-grid-item:hover .card-play {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.likes-grid-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.likes-grid-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted-2);
+}
+
+.likes-grid-count {
+  opacity: 0.7;
+}
+
+.likes-grid-count::before {
+  content: "·";
+  margin-right: 5px;
+}
+
+.likes-artist-cover-wrap {
+  border-radius: 50%;
+}
+
+.likes-artist-cover {
+  border-radius: 50%;
+}
+
+.likes-artist-item {
+  text-align: center;
+}
+
+.likes-artist-item .likes-grid-sub {
+  justify-content: center;
+}
+
+/* 收藏 / 关注按钮的选中态：两套主题共用，具体配色各自覆盖 */
+.album-collect-btn.is-collected,
+.artist-follow-btn.is-followed {
+  color: var(--accent-text);
+  border-color: rgba(75, 141, 255, 0.5);
+  background: rgba(75, 141, 255, 0.18);
 }
 
 

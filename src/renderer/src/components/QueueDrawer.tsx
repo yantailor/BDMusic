@@ -1,6 +1,7 @@
 import { ListMusic, Radio, Trash2, X } from 'lucide-react'
 import { useAppStore } from '../store'
 import { artistsText, cn, formatTime } from '../utils'
+import BeatBars from './BeatBars'
 import Cover from './Cover'
 
 export default function QueueDrawer() {
@@ -81,14 +82,7 @@ export default function QueueDrawer() {
                     <strong className="text-ellipsis">{song.name}</strong>
                     <small className="text-ellipsis">{artistsText(song)}</small>
                   </span>
-                  {active && (
-                    <span className={cn('eq', !isPlaying && 'is-paused')} aria-hidden>
-                      <i />
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                  )}
+                  {active && <BeatBars playing={isPlaying} />}
                   <span className="queue-time">{formatTime(song.duration)}</span>
                 </button>
                 <button

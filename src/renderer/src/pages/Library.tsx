@@ -1,16 +1,101 @@
-import { Clock3, Download, FolderOpen, HardDrive, Heart, Play, RefreshCw, Search, Trash2 } from 'lucide-react'
+import { Clock3, Download, FolderOpen, HardDrive, Heart, Play, RefreshCw, Search, Trash2, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { playAlbumById } from '../actions'
 import { EmptyState } from '../components/Cards'
+import Cover from '../components/Cover'
 import { ConfirmDialog } from '../components/Dialogs'
 import SongTable, { LoadMoreBar, useProgressiveList } from '../components/SongTable'
 import { playSongs } from '../player'
-import { useAppStore } from '../store'
+import { useAppStore, type LibraryAlbum, type LibraryArtist } from '../store'
 import type { CacheInfo } from '../types'
-import { formatBytes } from '../utils'
+import { cn, formatBytes } from '../utils'
+
+type LikesTab = 'songs' | 'albums' | 'artists'
+
+const LIKES_TABS: Array<{ key: LikesTab; label: string }> = [
+  { key: 'songs', label: '歌曲' },
+  { key: 'albums', label: '专辑' },
+  { key: 'artists', label: '艺人' }
+]
+
+function normalizeLikesTab(value?: string): LikesTab {
+  return value === 'albums' || value === 'artists' ? value : 'songs'
+}
+
+function LikedAlbumCard({ album }: { album: LibraryAlbum }) {
+  const navigate = useAppStore((state) => state.navigate)
+  return (
+    <div
+      className="likes-grid-item"
+      role="button"
+      tabIndex={0}
+      onClick={() => navigate({ page: 'album', id: album.id, title: album.name })}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') navigate({ page: 'album', id: album.id, title: album.name })
+      }}
+    >
+      <div className="likes-grid-cover-wrap">
+        <Cover src={album.cover} alt={album.name} seed={album.id} className="likes-grid-cover" iconSize={30} />
+        <button
+          className="card-play"
+          aria-label={`播放 ${album.name}`}
+          onClick={(event) => {
+            event.stopPropagation()
+            void playAlbumById(album.id)
+          }}
+        >
+          <Play size={18} fill="currentColor" />
+        </button>
+      </div>
+      <div className="likes-grid-title">{album.name}</div>
+      <div className="likes-grid-sub">
+        {album.artistName || '未知歌手'}
+        {album.songs.length > 0 && <span className="likes-grid-count">{album.songs.length} 首</span>}
+      </div>
+    </div>
+  )
+}
+
+function FollowedArtistCard({ artist }: { artist: LibraryArtist }) {
+  const navigate = useAppStore((state) => state.navigate)
+  return (
+    <div
+      className="likes-grid-item likes-artist-item"
+      role="button"
+      tabIndex={0}
+      onClick={() => navigate({ page: 'artist', id: artist.id, title: artist.name })}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') navigate({ page: 'artist', id: artist.id, title: artist.name })
+      }}
+    >
+      <div className="likes-grid-cover-wrap likes-artist-cover-wrap">
+        <Cover
+          src={artist.picUrl}
+          alt={artist.name}
+          seed={artist.id || artist.name}
+          className="likes-grid-cover likes-artist-cover"
+          iconSize={28}
+        />
+      </div>
+      <div className="likes-grid-title">{artist.name}</div>
+      <div className="likes-grid-sub">已关注</div>
+    </div>
+  )
+}
 
 export function LikesPage() {
+  const route = useAppStore((state) => state.navStack[state.navIndex])
   const likes = useAppStore((state) => state.likes)
+  const albumLikes = useAppStore((state) => state.albumLikes)
+  const artistFollows = useAppStore((state) => state.artistFollows)
   const navigate = useAppStore((state) => state.navigate)
+  const [tab, setTab] = useState<LikesTab>(normalizeLikesTab(route.tab))
+
+  // 侧栏「专辑 / 艺人 / 歌曲」直接跳转到对应分类
+  useEffect(() => {
+    setTab(normalizeLikesTab(route.tab))
+  }, [route.tab])
+
   const {
     visible: visibleLikes,
     loaded: loadedLikes,
@@ -20,44 +105,114 @@ export function LikesPage() {
   } = useProgressiveList(likes, 80, 'likes')
 
   return (
-    <div className="page">
+    <div className="page likes-page">
       <div className="page-head">
         <div>
           <span className="eyebrow">
             <Heart size={14} />
-            MY FAVORITES
+            MY LIBRARY
           </span>
           <h1>我喜欢的音乐</h1>
-          <p>{likes.length} 首歌曲 · 点歌名右侧的爱心即可收藏</p>
+          <p>
+            {likes.length} 首歌曲 · {albumLikes.length} 张专辑 · {artistFollows.length} 位艺人
+          </p>
         </div>
-        <button className="primary-btn" disabled={!likes.length} onClick={() => playSongs(likes, 0)}>
-          <Play size={16} fill="currentColor" />
-          播放全部
-        </button>
+        {tab === 'songs' && (
+          <button className="primary-btn" disabled={!likes.length} onClick={() => playSongs(likes, 0)}>
+            <Play size={16} fill="currentColor" />
+            播放全部
+          </button>
+        )}
       </div>
-      {likes.length ? (
-        <>
-          <SongTable songs={visibleLikes} context={likes} showAlbum emptyText="还没有喜欢的歌曲" />
-          <LoadMoreBar
-            loaded={loadedLikes}
-            total={likesTotal}
-            hasMore={likesHasMore}
-            onLoadMore={loadMoreLikes}
-            unit="首"
-          />
-        </>
-      ) : (
-        <EmptyState
-          title="还没有喜欢的歌曲"
-          description="听到喜欢的歌，点一下爱心就会出现在这里"
-          action={
-            <button className="primary-btn" onClick={() => navigate({ page: 'search' })}>
-              <Search size={16} />
-              去发现音乐
+
+      <div className="likes-tabs" role="tablist" aria-label="收藏分类">
+        {LIKES_TABS.map((item) => {
+          const count = item.key === 'songs' ? likes.length : item.key === 'albums' ? albumLikes.length : artistFollows.length
+          return (
+            <button
+              key={item.key}
+              role="tab"
+              aria-selected={tab === item.key}
+              className={cn('likes-tab', tab === item.key && 'is-active')}
+              onClick={() => setTab(item.key)}
+            >
+              {item.label}
+              <small>{count}</small>
             </button>
-          }
-        />
-      )}
+          )
+        })}
+      </div>
+
+      {tab === 'songs' &&
+        (likes.length ? (
+          <>
+            <SongTable songs={visibleLikes} context={likes} showAlbum emptyText="还没有喜欢的歌曲" />
+            <LoadMoreBar
+              loaded={loadedLikes}
+              total={likesTotal}
+              hasMore={likesHasMore}
+              onLoadMore={loadMoreLikes}
+              unit="首"
+            />
+          </>
+        ) : (
+          <EmptyState
+            title="还没有喜欢的歌曲"
+            description="听到喜欢的歌，点一下爱心就会出现在这里"
+            action={
+              <button className="primary-btn" onClick={() => navigate({ page: 'search' })}>
+                <Search size={16} />
+                去发现音乐
+              </button>
+            }
+          />
+        ))}
+
+      {tab === 'albums' &&
+        (albumLikes.length ? (
+          <>
+            <div className="likes-shelf-title">专辑</div>
+            <div className="likes-grid">
+              {albumLikes.map((album) => (
+                <LikedAlbumCard key={album.id} album={album} />
+              ))}
+            </div>
+          </>
+        ) : (
+          <EmptyState
+            title="还没有收藏的专辑"
+            description="在专辑页点「收藏专辑」，整张专辑就会收进这里"
+            action={
+              <button className="primary-btn" onClick={() => navigate({ page: 'search' })}>
+                <Search size={16} />
+                去找专辑
+              </button>
+            }
+          />
+        ))}
+
+      {tab === 'artists' &&
+        (artistFollows.length ? (
+          <>
+            <div className="likes-shelf-title">艺人</div>
+            <div className="likes-grid">
+              {artistFollows.map((artist) => (
+                <FollowedArtistCard key={artist.id || artist.name} artist={artist} />
+              ))}
+            </div>
+          </>
+        ) : (
+          <EmptyState
+            title="还没有关注的艺人"
+            description="在歌手页点「关注」，喜欢的艺人就会出现在这里"
+            action={
+              <button className="primary-btn" onClick={() => navigate({ page: 'search' })}>
+                <UserRound size={16} />
+                去找歌手
+              </button>
+            }
+          />
+        ))}
     </div>
   )
 }

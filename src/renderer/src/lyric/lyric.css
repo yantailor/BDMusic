@@ -48,7 +48,7 @@ html[data-theme='light'] {
   --menu-shadow: 0 4px 14px rgba(24, 44, 88, 0.24);
 }
 
-/* 拟物主题「Apple Music」：纯白字 + 玫瑰色卡片边 */
+/* 拟物主题「BD Music 浅色」：纯白字 + 玫瑰色卡片边 */
 html[data-theme='skeuo'] {
   --lyric-text: #ffffff;
   --lyric-sub: rgba(255, 236, 240, 0.68);

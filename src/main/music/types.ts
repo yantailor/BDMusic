@@ -210,6 +210,12 @@ export interface TasteProfile {
   queueIds?: string[]
   /** 当前播放位置，电台据此判断「又播完一首」 */
   currentIndex?: number
+  /** 收藏专辑里的曲目：以低于单曲喜欢、高于关注歌手的权重参与画像 */
+  albumTrackIds?: string[]
+  /** 收藏专辑涉及到的歌手名 */
+  albumArtists?: string[]
+  /** 关注 / 收藏的歌手名：只做艺人级偏好倾斜 */
+  followedArtists?: string[]
 }
 
 /** 推荐结果附带的本机评估指标（歌手多样性 / 新颖度 / 共现命中 / 音频相似度） */

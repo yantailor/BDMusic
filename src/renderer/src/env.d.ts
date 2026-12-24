@@ -18,6 +18,10 @@ declare global {
     loadURL(url: string): Promise<void>
     getURL(): string
     executeJavaScript(code: string): Promise<unknown>
+    /** 常驻页切到后台时整页静音，避免看不见的页面继续出声 */
+    setAudioMuted?(muted: boolean): void
+    /** 隐藏时放宽节流，减少三站同时驻留时的 CPU 占用 */
+    setBackgroundThrottling?(allowed: boolean): void
     getWebContentsId(): number
     addEventListener(
       type:

@@ -151,6 +151,18 @@ export function noteDislike(song: Song): void {
   })
 }
 
+/** 撤销「不喜欢」：主进程把这首歌从负向画像与硬性排除里移除 */
+export function noteDislikeUndo(trackId: string, artist = ''): void {
+  enqueue({
+    track_id: trackId,
+    timestamp: Date.now(),
+    event_type: 'dislike_undo',
+    play_duration: 0,
+    completion_rate: 0,
+    artist
+  })
+}
+
 /** 立即把已排队的事件发给主进程（不喜欢这类强信号不等批量） */
 export function flushEventsNow(): void {
   flushEvents()

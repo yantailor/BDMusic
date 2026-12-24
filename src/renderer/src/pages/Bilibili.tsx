@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ExternalLink, Home, Loader2, Maximize2, RefreshCw, Send, ShieldAlert, X } from 'lucide-react'
+import { ExternalLink, Loader2, Maximize2, RefreshCw, Send, ShieldAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../store'
 import { cn } from '../utils'
@@ -102,9 +102,11 @@ const ALLOW_POPUPS_ATTR = { allowpopups: 'true' } as unknown as { allowpopups: b
 
 interface WebviewPageProps {
   config: WebviewPlatform
+  /** 当前站点是否在屏幕上；常驻但被切走时为 false，此时暂停站内播放 */
+  active?: boolean
 }
 
-export function WebviewPage({ config }: WebviewPageProps) {
+export function WebviewPage({ config, active = true }: WebviewPageProps) {
   const webviewRef = useRef<WebviewRuntime | null>(null)
   const detachRef = useRef<(() => void) | null>(null)
   // src 只在（重新）挂载 webview 时使用，避免导航事件把 src 改回去造成循环刷新
@@ -112,8 +114,6 @@ export function WebviewPage({ config }: WebviewPageProps) {
   const [url, setUrl] = useState(config.home)
   const [inputValue, setInputValue] = useState(config.home)
   const [loading, setLoading] = useState(true)
-  const [canBack, setCanBack] = useState(false)
-  const [canForward, setCanForward] = useState(false)
   const [fail, setFail] = useState<LoadFail | null>(null)
   // 提示条是否折叠（按站点记住，避免每次进来都挡视线）
   const noticeKey = `bd-music:notice-dismissed:${config.key}`
@@ -146,8 +146,6 @@ export function WebviewPage({ config }: WebviewPageProps) {
     setUrl(config.home)
     setInputValue(config.home)
     setLoading(true)
-    setCanBack(false)
-    setCanForward(false)
     setFail(null)
   }, [config.key])
 
@@ -173,23 +171,12 @@ export function WebviewPage({ config }: WebviewPageProps) {
     webviewRef.current = node
     if (!node) return
 
-    const syncNav = (): void => {
-      try {
-        setCanBack(node.canGoBack())
-        setCanForward(node.canGoForward())
-      } catch {
-        setCanBack(false)
-        setCanForward(false)
-      }
-    }
-
     const onStart = (): void => {
       setLoading(true)
       setFail(null)
     }
     const onDomReady = (): void => {
       setLoading(false)
-      syncNav()
     }
     const onNavigate = (event: { url?: string }): void => {
       const next = event.url || ''
@@ -197,11 +184,9 @@ export function WebviewPage({ config }: WebviewPageProps) {
         setUrl(next)
         setInputValue(next)
       }
-      syncNav()
     }
     const onStop = (): void => {
       setLoading(false)
-      syncNav()
     }
     const onFail = (event: {
       errorCode: number
@@ -231,6 +216,25 @@ export function WebviewPage({ config }: WebviewPageProps) {
   }
 
   useEffect(() => detach, [])
+
+  // 切走时页面只是隐藏不卸载：暂停站内播放、静音并允许后台节流，切回来恢复
+  useEffect(() => {
+    const node = webviewRef.current
+    if (!node) return
+    try {
+      node.setAudioMuted?.(!active)
+      node.setBackgroundThrottling?.(!active)
+      if (!active) {
+        void node
+          .executeJavaScript(
+            "document.querySelectorAll('video,audio').forEach((el) => { try { el.pause() } catch (e) {} })"
+          )
+          .catch(() => undefined)
+      }
+    } catch {
+      /* webview 还没就绪 */
+    }
+  }, [active])
 
   const remount = (src: string): void => {
     setFail(null)
@@ -265,21 +269,6 @@ export function WebviewPage({ config }: WebviewPageProps) {
     }
   }
 
-  const goHome = (): void => handleGo(config.home)
-  const goBack = (): void => {
-    try {
-      webviewRef.current?.goBack()
-    } catch {
-      /* noop */
-    }
-  }
-  const goForward = (): void => {
-    try {
-      webviewRef.current?.goForward()
-    } catch {
-      /* noop */
-    }
-  }
   const stopLoading = (): void => {
     try {
       webviewRef.current?.stop()
@@ -305,34 +294,15 @@ export function WebviewPage({ config }: WebviewPageProps) {
       {/* 顶部导航条 */}
       <div className="bili-toolbar">
         <div className="bili-toolbar-left">
-          <button
-            className={cn('bili-tb-btn', !canBack && 'disabled')}
-            onClick={goBack}
-            title="后退"
-            disabled={!canBack}
-          >
-            <ArrowLeft size={16} />
-          </button>
-          <button
-            className={cn('bili-tb-btn', !canForward && 'disabled')}
-            onClick={goForward}
-            title="前进"
-            disabled={!canForward}
-          >
-            <ArrowRight size={16} />
-          </button>
           {loading ? (
             <button className="bili-tb-btn" onClick={stopLoading} title="停止">
               <X size={15} />
             </button>
           ) : (
-            <button className="bili-tb-btn" onClick={reload} title="刷新">
+            <button className="bili-tb-btn" onClick={reload} title="刷新当前页">
               <RefreshCw size={15} />
             </button>
           )}
-          <button className="bili-tb-btn" onClick={goHome} title={`${config.label}首页`}>
-            <Home size={15} />
-          </button>
         </div>
 
         <div className="bili-address-wrap">
@@ -448,6 +418,6 @@ export function WebviewPage({ config }: WebviewPageProps) {
   )
 }
 
-export default function BilibiliPage() {
-  return <WebviewPage config={BILI_CONFIG} />
+export default function BilibiliPage({ active = true }: { active?: boolean }) {
+  return <WebviewPage config={BILI_CONFIG} active={active} />
 }

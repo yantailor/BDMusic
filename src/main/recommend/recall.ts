@@ -3,6 +3,7 @@ import { artistTrackCount, allSongs, getSong, primaryArtist, tagsOf } from './ca
 import { normalizedStrength, relatedTracks } from './cooccurrence'
 import { cachedVector, getFeature, hasAudioFeature, weightedSimilarity, audioSimilarity, averageVectors } from './features'
 import { topArtists, getProfile } from './profile'
+import { collectedAlbumArtists, followedArtistNames } from './collections'
 import type { BlockVector, RecallPath, TrackPlayStat } from './types'
 import * as online from './online'
 
@@ -131,14 +132,15 @@ export function recallI2i(
   limit: number
 ): RecallCandidate[] {
   const output = new Map<string, RecallCandidate>()
-  seedIds.slice(0, 3).forEach((seedId, seedIndex) => {
+  seedIds.slice(0, 5).forEach((seedId, seedIndex) => {
     const seedVector = seedVectorOf(ctx, seedId)
     const seedSong = ctx.songs.get(seedId) || getSong(seedId)
     if (!seedVector || !seedSong) return
     const seedArtist = primaryArtist(seedSong)
     const allowSameArtist = artistTrackCount(seedArtist) <= 1
-    // 当前播放的歌权重最高，其余最近完播的种子按 0.85 递减，避免「最近听的多首歌」压过正在听的这首
-    const seedWeight = seedIndex === 0 ? 1 : 0.85
+    // 当前播放的歌权重最高，其余最近完播的种子按 0.85 递减；
+    // 第 4-5 个种子（收藏专辑的曲目）权重再低一档，保证不会盖过正在听与刚听完的歌
+    const seedWeight = seedIndex === 0 ? 1 : seedIndex <= 2 ? 0.85 : 0.7
 
     for (const [id, vector] of ctx.trackVectors) {
       if (id === seedId || excludeIds.has(id)) continue
@@ -197,7 +199,15 @@ export async function recallArtistExpansion(
   limit: number
 ): Promise<RecallCandidate[]> {
   const output = new Map<string, RecallCandidate>()
-  const favourite = topArtists(5).map((item) => item.name)
+  // 偏好歌手 = 行为统计前 5 + 关注歌手（最多 2）+ 收藏专辑涉及歌手（最多 2），去重后最多 6 个
+  const favourites = [
+    ...new Set([
+      ...topArtists(5).map((item) => item.name),
+      ...followedArtistNames().slice(0, 2),
+      ...collectedAlbumArtists().slice(0, 2)
+    ])
+  ].slice(0, 6)
+  const favourite = favourites
   if (!favourite.length) return []
   const favouriteSet = new Set(favourite)
 

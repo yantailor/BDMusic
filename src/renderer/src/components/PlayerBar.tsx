@@ -25,8 +25,10 @@ import { copySongShareText, copySongWebLink } from '../actions'
 import { advance, dislikeSong, previous, seek, togglePlay } from '../player'
 import { useAppStore, type PlayMode } from '../store'
 import { cn, formatTime } from '../utils'
+import BeatBars from './BeatBars'
 import Cover from './Cover'
 import Slider from './Slider'
+import { SongMenuLayer, useSongMenu } from './SongMenu'
 
 const MODE_OPTIONS: { value: PlayMode; label: string; icon: LucideIcon }[] = [
   { value: 'order', label: '顺序播放', icon: Repeat },
@@ -58,6 +60,7 @@ export default function PlayerBar() {
   const [shareOpen, setShareOpen] = useState(false)
   const modeRef = useRef<HTMLDivElement | null>(null)
   const shareRef = useRef<HTMLDivElement | null>(null)
+  const songMenu = useSongMenu()
   const currentMode = MODE_OPTIONS.find((option) => option.value === mode) ?? MODE_OPTIONS[0]
 
   // 下拉菜单：点空白处或按 Esc 关闭
@@ -119,7 +122,7 @@ export default function PlayerBar() {
 
   return (
     <footer className="player-bar">
-      <div className="player-left">
+      <div className="player-left" onContextMenu={(event) => song && songMenu.open(song, event)}>
         <button className="player-cover-btn" onClick={() => setShowNowPlaying(true)} aria-label="打开播放页">
           <Cover src={song?.picUrl || song?.album?.picUrl} alt={song?.name || '未播放'} seed={song?.id} className="player-cover" iconSize={18} />
           {isLoading ? (
@@ -136,6 +139,7 @@ export default function PlayerBar() {
         </button>
         <div className="player-meta" key={song?.id || 'empty'}>
           <div className="player-title">
+            {song && <BeatBars playing={isPlaying && !isLoading} className="player-beat" />}
             {song ? (
               <button
                 className="player-link player-link-title text-ellipsis"
@@ -322,6 +326,7 @@ export default function PlayerBar() {
           {queueLength > 0 && <span className="queue-count">{queueLength > 99 ? '99+' : queueLength}</span>}
         </button>
       </div>
+      <SongMenuLayer api={songMenu} />
     </footer>
   )
 }
