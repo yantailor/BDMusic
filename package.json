@@ -1,6 +1,6 @@
 {
   "name": "bd-music",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "BD Music 桌面在线音乐播放器",
   "main": "./out/main/index.js",
   "author": "BD Music",
