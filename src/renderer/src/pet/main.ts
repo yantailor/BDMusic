@@ -77,7 +77,7 @@ const canvas = document.getElementById('pet') as HTMLCanvasElement
 const ctx = canvas.getContext('2d')
 if (!ctx) throw new Error('pet canvas context unavailable')
 
-let state: PetWindowState = { enabled: true, glaze: 'classic' }
+let state: PetWindowState = { enabled: true, glaze: 'classic', size: 'normal', sound: false }
 let viewWidth = 240
 let viewHeight = 260
 let playing = false
@@ -417,6 +417,9 @@ let lastDraw = 0
 
 function loop(now: number): void {
   raf = requestAnimationFrame(loop)
+  // 拖动期间冻结重绘：窗口在移动，画布保持上一帧不动，
+  // 避免透明窗口边移动边整屏重绘造成的闪烁（松手后自动恢复）
+  if (drag && dragMoved) return
   const active =
     now < laughUntil ||
     now < rageUntil ||
@@ -514,6 +517,8 @@ window.addEventListener('resize', sizeCanvas)
 
 function applyState(next: PetWindowState): void {
   state = next
+  // 音效开关只控制狂笑视频的音轨；默认静音，绝不和正在播放的音乐抢声道
+  video.muted = !next.sound
 }
 
 async function boot(): Promise<void> {

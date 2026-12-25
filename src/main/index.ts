@@ -635,6 +635,8 @@ function registerIpc(): void {
   ipcMain.on('pet:move', (_event, x: number, y: number) => pet.movePetWindow(Number(x), Number(y)))
   ipcMain.on('pet:hit-area', (_event, interactive: boolean) => pet.setPetHitArea(Boolean(interactive)))
   ipcMain.on('pet:cycle-glaze', () => pet.cyclePetGlaze())
+  ipcMain.handle('pet:set-size', (_event, size: unknown) => pet.setPetSize(size as pet.PetSize))
+  ipcMain.handle('pet:set-sound', (_event, value: boolean) => pet.setPetSound(Boolean(value)))
 
   ipcMain.handle('app:open-external', (_event, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) return shell.openExternal(url)

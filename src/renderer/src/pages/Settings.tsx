@@ -49,15 +49,24 @@ const LYRIC_FONT_MAX = 72
 
 /** 桌宠玩法说明：和 pet/main.ts 里实际实现的动作一一对应，默认收起 */
 const PET_GUIDE: Array<{ action: string; effect: string }> = [
-  { action: '拖动', effect: '按住奶蛙拖到任意位置，松手后记住坐标，下次启动回到原位' },
+  { action: '拖动', effect: '按住奶蛙拖到任意位置，松手后记住坐标，下次启动回到原位；拖动全程尺寸不变，画面冻结不重绘' },
   { action: '单击', effect: '后仰笑一下，头顶冒一句怪话' },
   { action: '双击', effect: '直接进入 3.2 秒暴走：彩虹残影 + 满屏笑声粒子 + 原版狂笑动画' },
   { action: '打字', effect: '在 BD Music 里打字（含 B 站 / 抖音 / YouTube 内嵌页），奶蛙左右手交替伸向键盘，头顶只留最近 6 个按键' },
   { action: '连击', effect: '1.2 秒内敲满 8 次触发一次暴走，冷却 3.6 秒，避免一直发疯' },
   { action: '右键', effect: '换一套配色（黄 / 抹茶 / 蜜桃 / 冰蓝），选择会被记住' },
+  { action: '尺寸', effect: '四档尺寸即时生效并记住，窗口与角色同步缩放，以脚底为锚点不会乱跳' },
+  { action: '音效', effect: '默认静音；打开后只有狂笑/暴走会放出原版笑声，其余时间完全不出声' },
   { action: '放音乐', effect: '播放中跟着节奏轻轻晃动，暂停就回到待机' },
-  { action: '静音', effect: '桌宠本身不发声音，不会和正在播放的音乐抢声道' },
   { action: '鼠标穿透', effect: '透明区域点击会穿透到桌面，只有压在奶蛙身上才是可点的，不挡主窗口操作' }
+]
+
+/** 桌宠尺寸档位：值与主进程 PET_SCALES 对应 */
+const PET_SIZE_OPTIONS: Array<{ id: PetWindowState['size']; name: string }> = [
+  { id: 'small', name: '小' },
+  { id: 'normal', name: '标准' },
+  { id: 'large', name: '大' },
+  { id: 'huge', name: '特大' }
 ]
 
 function bytesOf(info: CacheInfo | null, kind: string): number {
@@ -530,6 +539,45 @@ export default function SettingsPage() {
               aria-label="显示桌面宠物"
               disabled={!petSupported}
               onClick={() => void window.bdMusic.setPetEnabled(!petState?.enabled)}
+            >
+              <span className="switch-knob" />
+            </button>
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>尺寸</strong>
+            <small>四档尺寸即时生效并记住；切换时以脚底为锚点缩放，窗口与画面同步</small>
+          </div>
+          <div className="settings-control limit-options">
+            {PET_SIZE_OPTIONS.map((item) => (
+              <button
+                key={item.id}
+                className={cn('limit-chip', (petState?.size ?? 'normal') === item.id && 'is-active')}
+                aria-pressed={(petState?.size ?? 'normal') === item.id}
+                disabled={!petSupported}
+                onClick={() => void window.bdMusic.setPetSize(item.id)}
+              >
+                {item.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="settings-row">
+          <div className="settings-label">
+            <strong>桌宠音效</strong>
+            <small>默认关闭。打开后只在狂笑 / 暴走时放出原版笑声，其余动作与待机完全静音</small>
+          </div>
+          <div className="settings-control">
+            <button
+              className={cn('switch', petState?.sound && 'is-on')}
+              role="switch"
+              aria-checked={petState?.sound ?? false}
+              aria-label="桌宠音效"
+              disabled={!petSupported}
+              onClick={() => void window.bdMusic.setPetSound(!petState?.sound)}
             >
               <span className="switch-knob" />
             </button>

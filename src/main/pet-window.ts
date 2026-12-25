@@ -14,10 +14,15 @@ import { dirname, join } from 'path'
  */
 
 export type PetGlaze = 'classic' | 'matcha' | 'cocoa' | 'berry'
+/** 尺寸档位：只按档位换算窗口大小，拖动永远不参与尺寸计算 */
+export type PetSize = 'small' | 'normal' | 'large' | 'huge'
 
 export interface PetWindowState {
   enabled: boolean
   glaze: PetGlaze
+  size: PetSize
+  /** 音效默认关闭：开启后狂笑/暴走会放出原版狂笑动画自带的 Opus 音轨 */
+  sound: boolean
 }
 
 /** 宠物窗口的输入事件：按键胶囊 + 播放状态 */
@@ -34,11 +39,21 @@ interface StoredSettings extends PetWindowState {
 const BASE_WIDTH = 240
 const BASE_HEIGHT = 260
 
+/** 四档尺寸，窗口与画布按同一比例缩放，角色比例不变 */
+const PET_SCALES: Record<PetSize, number> = {
+  small: 0.75,
+  normal: 1,
+  large: 1.25,
+  huge: 1.5
+}
+
 const GLAZES: PetGlaze[] = ['classic', 'matcha', 'cocoa', 'berry']
 
 const DEFAULTS: StoredSettings = {
   enabled: false,
   glaze: 'classic',
+  size: 'normal',
+  sound: false,
   x: null,
   y: null
 }
@@ -47,6 +62,11 @@ let settings: StoredSettings = { ...DEFAULTS }
 let loaded = false
 let win: BrowserWindow | null = null
 let moveTimer: NodeJS.Timeout | null = null
+/** 最近一次真正下发的窗口位置，避免拖动时重复 setBounds 引起无谓重绘 */
+let lastX: number | null = null
+let lastY: number | null = null
+/** 正在按档位改尺寸：这段时间里的 resize 事件是我们自己造成的，不再回弹 */
+let adjustingSize = false
 /** 按键转发的最小间隔：按得再快也不必每个都送一帧，避免空转 */
 const INPUT_MIN_GAP = 14
 let lastInputAt = 0
@@ -60,6 +80,16 @@ function isGlaze(value: unknown): value is PetGlaze {
   return GLAZES.includes(value as PetGlaze)
 }
 
+function isSize(value: unknown): value is PetSize {
+  return value === 'small' || value === 'normal' || value === 'large' || value === 'huge'
+}
+
+/** 档位 → 窗口像素尺寸（DIP），拖动、移动、落盘都只认这一份尺寸 */
+function sizeFor(size: PetSize): { width: number; height: number } {
+  const scale = PET_SCALES[size] ?? 1
+  return { width: Math.round(BASE_WIDTH * scale), height: Math.round(BASE_HEIGHT * scale) }
+}
+
 function ensureLoaded(): void {
   if (loaded) return
   loaded = true
@@ -68,6 +98,8 @@ function ensureLoaded(): void {
     settings = {
       enabled: raw.enabled === true,
       glaze: isGlaze(raw.glaze) ? raw.glaze : DEFAULTS.glaze,
+      size: isSize(raw.size) ? raw.size : DEFAULTS.size,
+      sound: raw.sound === true,
       x: typeof raw.x === 'number' && Number.isFinite(raw.x) ? Math.round(raw.x) : null,
       y: typeof raw.y === 'number' && Number.isFinite(raw.y) ? Math.round(raw.y) : null
     }
@@ -87,7 +119,7 @@ function persist(): void {
 }
 
 function snapshot(): PetWindowState {
-  return { enabled: settings.enabled, glaze: settings.glaze }
+  return { enabled: settings.enabled, glaze: settings.glaze, size: settings.size, sound: settings.sound }
 }
 
 function emit(): void {
@@ -120,14 +152,15 @@ function clampInto(x: number, y: number, width: number, height: number): { x: nu
 }
 
 function initialPosition(): { x: number; y: number } {
+  const { width, height } = sizeFor(settings.size)
   if (settings.x !== null && settings.y !== null) {
-    return clampInto(settings.x, settings.y, BASE_WIDTH, BASE_HEIGHT)
+    return clampInto(settings.x, settings.y, width, height)
   }
   // 默认贴屏幕右下角，离任务栏和窗口边缘留一点余量
   const area = screen.getPrimaryDisplay().workArea
   return {
-    x: Math.round(area.x + area.width - BASE_WIDTH - 28),
-    y: Math.round(area.y + area.height - BASE_HEIGHT - 16)
+    x: Math.round(area.x + area.width - width - 28),
+    y: Math.round(area.y + area.height - height - 16)
   }
 }
 
@@ -148,12 +181,13 @@ function createWindow(): void {
   if (win && !win.isDestroyed()) return
   if (!app.isReady()) return
   const { x, y } = initialPosition()
+  const { width, height } = sizeFor(settings.size)
 
   const window = new BrowserWindow({
     x,
     y,
-    width: BASE_WIDTH,
-    height: BASE_HEIGHT,
+    width,
+    height,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -176,6 +210,8 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
+      // 音效开关打开后要在没有点击的场景（打字连击暴走）也能出声
+      autoplayPolicy: 'no-user-gesture-required',
       // 窗口被别的应用盖住时也保持动画节奏，交给渲染层自己按需降帧
       backgroundThrottling: false
     }
@@ -194,11 +230,24 @@ function createWindow(): void {
   window.webContents.on('did-finish-load', () => sendState())
   // 拖动过程中会连续触发 move，rememberPosition 内部做了 240ms 防抖，停手才落盘
   window.on('move', rememberPosition)
+  // 兜底：跨显示器/系统 DPI 变化时 Windows 可能建议一个缩放后的矩形，
+  // 这里把它按回档位尺寸，保证"拖动不改尺寸"
+  window.on('resize', () => {
+    if (adjustingSize || window.isDestroyed()) return
+    const target = sizeFor(settings.size)
+    const [currentWidth, currentHeight] = window.getSize()
+    if (currentWidth === target.width && currentHeight === target.height) return
+    adjustingSize = true
+    window.setSize(target.width, target.height)
+    adjustingSize = false
+  })
   window.on('closed', () => {
     if (win === window) win = null
   })
 
   win = window
+  lastX = x
+  lastY = y
   if (process.env.ELECTRON_RENDERER_URL) {
     void window.loadURL(`${process.env.ELECTRON_RENDERER_URL}/pet.html`)
   } else {
@@ -212,6 +261,8 @@ export function destroyPetWindow(): void {
     moveTimer = null
     persist()
   }
+  lastX = null
+  lastY = null
   if (!win || win.isDestroyed()) {
     win = null
     return
@@ -252,11 +303,54 @@ export function setPetHitArea(interactive: boolean): void {
 export function movePetWindow(x: number, y: number): void {
   if (!win || win.isDestroyed()) return
   if (!Number.isFinite(x) || !Number.isFinite(y)) return
-  const bounds = win.getBounds()
-  const next = clampInto(Math.round(x), Math.round(y), bounds.width, bounds.height)
-  const [currentX, currentY] = win.getPosition()
-  if (currentX === next.x && currentY === next.y) return
-  win.setPosition(next.x, next.y)
+  const { width, height } = sizeFor(settings.size)
+  const next = clampInto(Math.round(x), Math.round(y), width, height)
+  if (next.x === lastX && next.y === lastY) return
+  lastX = next.x
+  lastY = next.y
+  // 宽高一起下发且取自档位：拖动只改位置，尺寸不会被系统或浮点误差带跑
+  win.setBounds({ x: next.x, y: next.y, width, height })
+}
+
+/**
+ * 切换尺寸档位：以"脚底中点"为锚点放大/缩小，宠物不会跳到别处；
+ * 渲染层收到窗口 resize 后按新画布尺寸重算比例，画面与窗口同步。
+ */
+export function setPetSize(size: PetSize): void {
+  ensureLoaded()
+  if (!isSize(size) || settings.size === size) return
+  settings.size = size
+  const target = sizeFor(size)
+  if (win && !win.isDestroyed()) {
+    const bounds = win.getBounds()
+    const anchorX = bounds.x + bounds.width / 2
+    const anchorBottom = bounds.y + bounds.height
+    const next = clampInto(
+      Math.round(anchorX - target.width / 2),
+      Math.round(anchorBottom - target.height),
+      target.width,
+      target.height
+    )
+    adjustingSize = true
+    win.setBounds({ x: next.x, y: next.y, width: target.width, height: target.height })
+    adjustingSize = false
+    lastX = next.x
+    lastY = next.y
+    settings.x = next.x
+    settings.y = next.y
+  }
+  persist()
+  emit()
+}
+
+/** 音效开关：只影响狂笑/暴走这段原版视频的音轨，宠物本身没有其它音源 */
+export function setPetSound(enabled: boolean): void {
+  ensureLoaded()
+  const sound = Boolean(enabled)
+  if (settings.sound === sound) return
+  settings.sound = sound
+  persist()
+  emit()
 }
 
 function sendInput(input: PetInput): void {

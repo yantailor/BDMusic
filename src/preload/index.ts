@@ -150,6 +150,9 @@ const api = {
   /** 指针是否落在角色身上：据此在「鼠标穿透 / 可点击」之间切换，透明区域不挡桌面 */
   setPetHitArea: (interactive: boolean): void => ipcRenderer.send('pet:hit-area', interactive),
   cyclePetGlaze: (): void => ipcRenderer.send('pet:cycle-glaze'),
+  /** 尺寸档位与音效开关：都由主进程落盘，宠物窗口通过状态回调同步 */
+  setPetSize: (size: PetWindowState['size']): Promise<void> => ipcRenderer.invoke('pet:set-size', size),
+  setPetSound: (enabled: boolean): Promise<void> => ipcRenderer.invoke('pet:set-sound', enabled),
   onPetState: (callback: (state: PetWindowState) => void): (() => void) => {
     const listener = (_event: unknown, state: PetWindowState): void => callback(state)
     ipcRenderer.on('pet:state', listener)
