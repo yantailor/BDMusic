@@ -310,6 +310,67 @@ export default function App() {
     }
   }, [])
 
+  // 桌宠打字联动：输入法组字时 Chromium 不会把 keyDown 派发到页面，主进程的
+  // before-input-event 也就收不到（只剩 keyUp），所以这里把页面上真正按下的键
+  // 再补一路给桌宠；非组字的普通按键由主进程那条链路负责，这里按字符去重
+  useEffect(() => {
+    if (typeof window.bdMusic?.sendPetKey !== 'function') return
+    const send = (char: string): void => {
+      if (char) window.bdMusic.sendPetKey(char)
+    }
+    // 组字期间 e.key 是 "Process"，只有 e.code 还留着物理键位（KeyN / Digit1）
+    const keyFromCode = (code: string): string => {
+      const letter = /^Key([A-Z])$/.exec(code)
+      if (letter) return letter[1].toLowerCase()
+      const digit = /^Digit(\d)$/.exec(code)
+      return digit ? digit[1] : ''
+    }
+    let composed = ''
+    let codeWorked = false
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.ctrlKey || event.altKey || event.metaKey) return
+      if (event.isComposing || event.keyCode === 229) {
+        const fromCode = keyFromCode(event.code)
+        if (fromCode) codeWorked = true
+        send(fromCode)
+        return
+      }
+      if (event.key.length !== 1) return
+      send(event.key)
+    }
+    // 拿不到物理键位时的兜底：按组字串里新增的字符补发，只认字母数字，
+    // 跳过输入法自己插入的音节分隔符之类的标点
+    const onCompositionUpdate = (event: CompositionEvent): void => {
+      const data = event.data ?? ''
+      if (!data) {
+        composed = ''
+        return
+      }
+      if (!data.startsWith(composed)) {
+        composed = data
+        return
+      }
+      const added = data.slice(composed.length)
+      composed = data
+      if (codeWorked) return
+      for (const char of added) {
+        if (/^[0-9a-zA-Z]$/.test(char)) send(char)
+      }
+    }
+    const onCompositionEnd = (): void => {
+      composed = ''
+      codeWorked = false
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('compositionupdate', onCompositionUpdate, true)
+    window.addEventListener('compositionend', onCompositionEnd, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('compositionupdate', onCompositionUpdate, true)
+      window.removeEventListener('compositionend', onCompositionEnd, true)
+    }
+  }, [])
+
   // 切页时在绘制前回到顶部：常驻的内嵌页是绝对定位层，滚动残留会让它错位一帧
   useLayoutEffect(() => {
     contentRef.current?.scrollTo({ top: 0 })

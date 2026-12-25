@@ -164,6 +164,11 @@ const api = {
     ipcRenderer.on('pet:input', listener)
     return () => ipcRenderer.removeListener('pet:input', listener)
   },
+  /**
+   * 主窗口把「应用内刚按下的字符」交给桌宠。
+   * 输入法组字时主进程的 before-input-event 收不到 keyDown，这条是那段的兜底。
+   */
+  sendPetKey: (label: string): void => ipcRenderer.send('pet:key', label),
   onMediaCommand: (callback: (command: MediaCommand) => void): (() => void) => {
     const listener = (_event: unknown, command: MediaCommand): void => callback(command)
     ipcRenderer.on('media:command', listener)

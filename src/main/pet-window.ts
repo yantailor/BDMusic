@@ -69,7 +69,11 @@ let lastY: number | null = null
 let adjustingSize = false
 /** 按键转发的最小间隔：按得再快也不必每个都送一帧，避免空转 */
 const INPUT_MIN_GAP = 14
+/** 同一个字符在这么短的窗口内重复出现时，视为两条链路上报的同一次按键 */
+const INPUT_DUPLICATE_GAP = 40
 let lastInputAt = 0
+let lastLabel = ''
+let lastLabelAt = 0
 const listeners: Array<(state: PetWindowState) => void> = []
 
 function settingsPath(): string {
@@ -368,6 +372,9 @@ export function setPetPlayback(playing: boolean): void {
  * 主窗口 / 内嵌 webview 的按键转成头顶的按键胶囊。
  * 只处理可见字符与常用功能键，纯修饰键、自动重复和带 Ctrl/Alt/Cmd 的组合不送，
  * 免得切换快捷键、连续按住时把宠物刷爆。
+ *
+ * 同一个字符可能来自两条链路（before-input-event 与渲染层补发的 pet:key），
+ * 这里按「字符 + 时间窗」去重，让胶囊只出现一次。
  */
 export function pushKeyInput(input: {
   type: string
@@ -385,7 +392,10 @@ export function pushKeyInput(input: {
   if (!label) return
   const now = Date.now()
   if (now - lastInputAt < INPUT_MIN_GAP) return
+  if (label === lastLabel && now - lastLabelAt < INPUT_DUPLICATE_GAP) return
   lastInputAt = now
+  lastLabel = label
+  lastLabelAt = now
   sendInput({ type: 'key', label })
 }
 

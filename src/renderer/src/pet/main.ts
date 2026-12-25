@@ -33,6 +33,8 @@ const BUBBLE_LIFE = 1600
 const MAX_BUBBLES = 6
 /** 伸手动作的持续时间：一次敲击后手臂在这一段时间里收回 */
 const REACH_MS = 170
+/** 拖动期间多久没有指针移动就认为这次拖动已经结束（pointerup 丢失时的兜底） */
+const DRAG_STALE_MS = 1200
 
 const LAUGH_WORDS = ['哈', '呱', '嘿', '吼', '嘎', '嘻']
 const CLICK_QUIPS = ['哈哈哈哈哈！', '你点了个啥？笑到肚皮疼', '肚皮要笑裂啦', '呱——呱呱呱！']
@@ -95,6 +97,8 @@ let particles: Particle[] = []
 let speech = { text: '', until: 0 }
 let drag: { id: number; startScreenX: number; startScreenY: number; grabX: number; grabY: number } | null = null
 let dragMoved = false
+/** 拖动过程中最近一次指针移动的时间：用来判断 pointerup 是不是丢了 */
+let dragMoveAt = 0
 let queuedMove: { x: number; y: number } | null = null
 let moveFrame = 0
 let lastClickAt = -Infinity
@@ -418,8 +422,13 @@ let lastDraw = 0
 function loop(now: number): void {
   raf = requestAnimationFrame(loop)
   // 拖动期间冻结重绘：窗口在移动，画布保持上一帧不动，
-  // 避免透明窗口边移动边整屏重绘造成的闪烁（松手后自动恢复）
-  if (drag && dragMoved) return
+  // 避免透明窗口边移动边整屏重绘造成的闪烁（松手后自动恢复）。
+  // pointerup 有可能落在窗口外面收不到，拖动状态必须有出口：
+  // 一段时间没有指针移动就当作已经松手，绝不能让一次丢事件把打字动画永久冻住。
+  if (drag && dragMoved) {
+    if (now - dragMoveAt < DRAG_STALE_MS) return
+    releaseDrag()
+  }
   const active =
     now < laughUntil ||
     now < rageUntil ||
@@ -439,6 +448,14 @@ function startLoop(): void {
   raf = requestAnimationFrame(loop)
 }
 
+/** 结束拖动状态：pointerup 丢掉（指针被系统抢走、窗口失焦）时也要能收尾 */
+function releaseDrag(): void {
+  if (!drag) return
+  drag = null
+  dragMoved = false
+  document.body.classList.remove('is-dragging')
+}
+
 canvas.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return
   updateHitArea(true)
@@ -450,6 +467,7 @@ canvas.addEventListener('pointerdown', (event) => {
     grabY: event.clientY
   }
   dragMoved = false
+  dragMoveAt = performance.now()
   document.body.classList.add('is-dragging')
   try {
     canvas.setPointerCapture(event.pointerId)
@@ -467,6 +485,7 @@ canvas.addEventListener('pointermove', (event) => {
   pointerLookX = Math.max(-1, Math.min(1, (event.clientX / viewWidth - 0.5) * 2.4))
   pointerLookY = Math.max(-1, Math.min(1, (event.clientY / viewHeight - 0.5) * 1.8))
   if (!drag || event.pointerId !== drag.id) return
+  dragMoveAt = performance.now()
   const dx = event.screenX - drag.startScreenX
   const dy = event.screenY - drag.startScreenY
   if (!dragMoved && Math.abs(dx) + Math.abs(dy) > 4) dragMoved = true
@@ -477,9 +496,7 @@ canvas.addEventListener('pointermove', (event) => {
 canvas.addEventListener('pointerup', (event) => {
   if (!drag || event.pointerId !== drag.id) return
   const moved = dragMoved
-  drag = null
-  dragMoved = false
-  document.body.classList.remove('is-dragging')
+  releaseDrag()
   insidePet = hitPet(event.clientX, event.clientY)
   updateHitArea(insidePet)
   if (moved) return
@@ -497,6 +514,15 @@ canvas.addEventListener('pointerup', (event) => {
     startLaughVideo()
   }
   lastClickAt = now
+})
+
+// 拖动被系统打断（指针取消 / 失去捕获 / 窗口失焦）时立刻收尾，
+// 否则「拖动期间冻结重绘」会一直生效，打字也看不到任何反应
+window.addEventListener('pointercancel', releaseDrag)
+window.addEventListener('lostpointercapture', releaseDrag)
+window.addEventListener('blur', releaseDrag)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseDrag()
 })
 
 canvas.addEventListener('pointerleave', () => {

@@ -635,6 +635,8 @@ function registerIpc(): void {
   ipcMain.on('pet:move', (_event, x: number, y: number) => pet.movePetWindow(Number(x), Number(y)))
   ipcMain.on('pet:hit-area', (_event, interactive: boolean) => pet.setPetHitArea(Boolean(interactive)))
   ipcMain.on('pet:cycle-glaze', () => pet.cyclePetGlaze())
+  // 输入法组字时 before-input-event 收不到 keyDown，由渲染层把字符补过来
+  ipcMain.on('pet:key', (_event, label: unknown) => pet.pushKeyInput({ type: 'keyDown', key: String(label ?? '') }))
   ipcMain.handle('pet:set-size', (_event, size: unknown) => pet.setPetSize(size as pet.PetSize))
   ipcMain.handle('pet:set-sound', (_event, value: boolean) => pet.setPetSound(Boolean(value)))
 
