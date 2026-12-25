@@ -16,6 +16,9 @@ import { attachAnalyser, hasAnalyser, releaseAnalyser } from './visualizer'
 /** 候选音源从设置 src 到可以播放的最长等待时间 */
 const READY_TIMEOUT = 15000
 
+/** 圣诞树彩蛋要放的歌：按歌名 + 歌手走正常搜索，找不到就安静地不播 */
+const XMAS_CAROL = { title: 'All I Want for Christmas Is You', artist: 'Mariah Carey' }
+
 let loadSeq = 0
 /** 一首歌连续失败这么多次就跳过，避免在同一首坏歌上反复重载 */
 const MAX_SONG_FAILURES = 2
@@ -740,6 +743,87 @@ export function playSong(song: Song, context?: Song[]): void {
   const latest = store()
   const target = latest.queue.findIndex((item) => item.id === song.id)
   if (target >= 0) latest.setIndex(target)
+}
+
+/** 比对歌名 / 歌手时忽略大小写、括号补充说明与标点差异 */
+function normalizeText(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[（(【[].*?[)）】\]]/g, ' ')
+    .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '')
+}
+
+/** 是不是圣诞彩蛋那首歌：歌名要对得上，歌手也必须对得上，避免播成别人的翻唱 */
+function isXmasCarol(song: Song): boolean {
+  const name = normalizeText(song.name)
+  if (!name.includes(normalizeText(XMAS_CAROL.title))) return false
+  return song.artists.some((artist) => normalizeText(artist.name).includes(normalizeText(XMAS_CAROL.artist)))
+}
+
+/** 从搜索结果里挑一首：优先歌名完全一致的版本 */
+function pickXmasCarol(songs: Song[]): Song | null {
+  const title = normalizeText(XMAS_CAROL.title)
+  const matches = songs.filter(isXmasCarol)
+  return matches.find((song) => normalizeText(song.name) === title) || matches[0] || null
+}
+
+let carolRun = 0
+
+/**
+ * 进入圣诞树彩蛋时点播《All I Want for Christmas Is You》。
+ *
+ * 走的是和搜索页、播放器完全相同的链路：主进程搜索 → 主进程解析音源 →
+ * 渲染层 setQueue/setIndex 触发 loadCurrent。队列口径是「插入」而不是「替换」：
+ * 这首歌被插到当前曲目的下一位并立即播放，用户原有的播放列表一首不丢，
+ * 彩蛋关掉后音乐照常继续，这首歌放完就接着放他原来的队列。
+ *
+ * 搜不到 / 没有可用音源时静默返回：不弹提示、不动队列、不打断原来的播放。
+ */
+export async function playXmasCarol(): Promise<void> {
+  const run = ++carolRun
+  const state = store()
+  const current = getCurrentSong(state)
+
+  // 已经在放这首歌：正在播就别从头再来，暂停着就从原位置续上
+  if (current && isXmasCarol(current)) {
+    if (!state.isPlaying && !state.isLoading) togglePlay()
+    return
+  }
+
+  let song: Song | null = null
+  try {
+    const page = await api().searchSongs(`${XMAS_CAROL.title} ${XMAS_CAROL.artist}`, 0, 30)
+    song = pickXmasCarol(page.songs)
+  } catch {
+    return
+  }
+  if (!song || run !== carolRun) return
+  const picked = song
+
+  // 先确认这个音源真的可用再动队列：解析失败就走静默降级，避免插进去之后再被播放器弹提示跳歌
+  try {
+    const resolved = await api().resolvePlay(picked)
+    if (!resolved.available || !resolved.candidates.length) return
+  } catch {
+    return
+  }
+  if (run !== carolRun) return
+
+  const latest = store()
+  const queued = latest.queue.findIndex((item) => item.id === picked.id)
+  // 用户队列里本来就有这首：直接跳过去，不重复插入也不重建队列
+  if (queued >= 0) {
+    latest.setIndex(queued)
+    return
+  }
+
+  if (!latest.queue.length) {
+    latest.setQueue([picked], 0)
+    return
+  }
+
+  const insertAt = latest.currentIndex + 1
+  latest.setQueue([...latest.queue.slice(0, insertAt), picked, ...latest.queue.slice(insertAt)], insertAt)
 }
 
 export function startRadio(): void {

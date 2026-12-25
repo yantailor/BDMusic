@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Music4, Sparkles, Volume2, VolumeX, Wind } from 'lucide-react'
 import { useAppStore } from '../store'
+import { playXmasCarol } from '../player'
 import { XmasScene } from '../xmas/scene'
 import { XmasSfx } from '../xmas/audio'
 import { xmasPalette } from '../xmas/theme'
@@ -11,7 +12,11 @@ import '../xmas-tree.css'
  *
  * 场景移植自 MochiTree（MIT，Copyright (c) 2026 MochiServe Studio），
  * 用 canvas 2D 在项目里原生重绘，不嵌 iframe、不依赖远程脚本。
- * 作为覆盖层渲染：底下的播放器与正在播放的音乐完全不动。
+ * 作为覆盖层渲染，不接管底下的播放器。
+ *
+ * 进入时会把《All I Want for Christmas Is You》按歌名 + 歌手搜出来，
+ * 插到当前曲目的下一位并播放（不替换用户的播放列表）；搜不到就静默不播。
+ * 这里的音效开关只控制彩蛋自己的拟音，默认关闭，与音乐互不干扰。
  */
 export default function XmasTree() {
   const open = useAppStore((state) => state.showXmasTree)
@@ -73,6 +78,12 @@ export default function XmasTree() {
   useEffect(() => {
     sfxRef.current?.setEnabled(sound)
   }, [sound])
+
+  // 进入彩蛋就点播圣诞歌；已经在放同一首就保持原位，搜不到则什么也不发生
+  useEffect(() => {
+    if (!open) return
+    void playXmasCarol()
+  }, [open])
 
   // Esc 退出，且不触发底层的快捷键
   useEffect(() => {
@@ -144,7 +155,7 @@ export default function XmasTree() {
         <div className="xmas-foot">
           <span className="xmas-hint">拖动旋转 · 滚轮缩放 · 双击复位 · 点麻薯戳一下</span>
           <span className="xmas-stats">
-            {pokes > 0 ? `已戳 ${pokes} 次` : '彩蛋 · 不改动正在播放的音乐'}
+            {pokes > 0 ? `已戳 ${pokes} 次` : '彩蛋 · 只插一首圣诞歌，播放列表不变'}
           </span>
           <span className="xmas-credit">场景移植自 MochiTree · MIT · MochiServe Studio</span>
         </div>
